@@ -45,14 +45,14 @@ log = logging.getLogger(__name__)
 
 OFF, ON, BLINK, FAST = 0, 1, 2, 3
 LENGTHS = {"short": 3, "normal": 5, "long": 8}  # encounters before the finale: about 5, 10, 15 minutes
-KINDS = ("follow", "pump", "chase", "echo", "freeze", "together", "choose")
+KINDS = ("follow", "pump", "chase", "echo", "freeze", "together", "choose", "hold")
 NEEDS_TWO = ("chase", "together")
 SAY_KEYS = (
     "rollcall", "rollcall_done", "launch", "travel", "praise", "nudge", "help", "oops", "go",
     "watch", "your_turn", "again", "hello", "treasure", "ending_great", "ending_good",
-    "ending_wobbly", "cancel",
+    "ending_wobbly", "cancel", "hold_on", "let_go",
 )
-GAIN = {"voice": 1.0, "sfx": 0.75, "music": 0.4, "ambience": 0.3}
+GAIN = {"voice": 1.0, "sfx": 0.75, "music": 0.4, "ambience": 0.3, "hold": 0.6}
 AWAKE_S = 120
 KEEPALIVE_S = 45
 
@@ -127,6 +127,7 @@ class Voyage:
         self.now_playing = "Getting ready"
         self.treasure: dict | None = None
         self.finished = False
+        self.holding: int | None = None   # the button a hold game is asking for, if any
         self._last: dict[str, str] = {}
 
     # ── Sound ────────────────────────────────────────────────────────
@@ -304,6 +305,8 @@ class Voyage:
         n = len(self.stations)
 
         def fits(e: dict) -> bool:
+            if e["kind"] == "hold" and not any(b in self.hub.can_hold for b in self.stations):
+                return False  # no button here can tell us when it is let go
             return n >= max(int(e.get("min_buttons", 1)), 2 if e["kind"] in NEEDS_TWO else 1)
 
         pool = [e for e in self.content.encounters
@@ -502,6 +505,39 @@ class Voyage:
             if await self.press(4, among=[b if first == a else a]) is not None:
                 return
         await self.helped()
+
+    async def play_hold(self, enc: dict) -> None:
+        """One button blinks: press it and keep it down until the narrator says to let go."""
+        able = [b for b in self.stations if b in self.hub.can_hold]
+        if not able:
+            return
+        button = self.rng.choice(able)
+        need = float(enc.get("seconds", 4))
+        loop = asyncio.get_running_loop()
+        self.holding = button
+        try:
+            for _ in range(3):
+                self.flush()
+                self.light(button, BLINK)
+                if not await self.await_station(button, 10):
+                    return
+                self.light(button, ON)
+                if self.layers:
+                    await self.play(enc.get("loop"), wait=False, channel="hold", loop=True)
+                end = loop.time() + need * self.speed
+                while loop.time() < end and button in self.hub.down:
+                    await asyncio.sleep(0.02 * min(1.0, self.speed * 20))
+                held = button in self.hub.down
+                if self.layers:
+                    await self.hub.player.stop_channel("hold", 0.3)
+                if held:
+                    self.light(button, FAST)
+                    await self.say("let_go")
+                    return
+                await self.say("hold_on")
+            await self.helped()
+        finally:
+            self.holding = None
 
     async def play_choose(self, enc: dict) -> dict | None:
         """Two ways to go, one button each. The crew's pick decides what comes next."""

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 PROTOCOL_VERSION = 1
 EVENT_PRESS = 1
 EVENT_LONG = 2  # held for 3 seconds (the hub's own button): starts or stops a voyage
+EVENT_RELEASE = 5  # the button was let go (buttons send it during games; the hub's own button always)
 EVENT_CHECKIN = 4  # a button reporting its battery level; nobody pressed it
 
 

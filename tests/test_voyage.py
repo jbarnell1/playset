@@ -29,7 +29,8 @@ def add_voyage(themes_dir, theme="spaceship", kinds=KINDS):
         "stations": {str(b): {"name": f"S{b}", "call": clip(f"call-{b}"), "sfx": clip(f"sfx-{b}")} for b in range(1, 7)},
         "say": {k: clip("say-" + k) for k in (
             "rollcall", "rollcall_done", "launch", "travel", "praise", "nudge", "help", "oops", "go", "watch",
-            "your_turn", "again", "hello", "treasure", "ending_great", "ending_good", "ending_wobbly", "cancel")},
+            "your_turn", "again", "hello", "treasure", "ending_great", "ending_good", "ending_wobbly", "cancel",
+            "hold_on", "let_go")},
         "encounters": encounters,
         "visitors": [{"id": "cow", "name": "Space cow", "clip": clip("visitor-cow")[0]}],
         "treasures": [{"id": t, "name": t, "icon": "⭐", "clip": clip("treasure-" + t)[0]} for t in ("a", "b")],
@@ -200,3 +201,54 @@ async def test_voyage_layers_music_and_effects_when_the_player_can_mix(make_hub,
     assert mixed["fx-win.mp3"]["channel"] == "sfx" and mixed["fx-win.mp3"]["layer"]
     assert "fx-launch.mp3" in mixed and "follow-sfx.mp3" in mixed and mixed["sfx-1.mp3"]["channel"] == "sfx"
     assert hub.player.stopped_channels[-2:] == ["music", "ambience"]
+
+
+async def test_hold_game_needs_a_button_that_reports_release(make_hub, themes_dir, tmp_path):
+    from playset_hub.events import EVENT_RELEASE
+
+    hub = voyage_hub(make_hub, themes_dir, tmp_path)
+    assert await hub.start_voyage("spaceship", "long")
+    await run_voyage(hub, [1, 6])           # nobody has ever sent a release: no hold game
+    assert "hold-intro" not in {p[0].stem for p in hub.player.played}
+
+    await hub.handle_event(ButtonEvent(6, 50_001))
+    await hub.handle_event(ButtonEvent(6, 50_002, event=EVENT_RELEASE))
+    assert hub.can_hold == {6} and 6 not in hub.down
+    hub.player.played.clear()
+    assert await hub.start_voyage("spaceship", "long")
+
+    async def holder():                     # presses a lit button and keeps it down for a while
+        seq = 60_000
+        while hub.voyage:
+            for b in (1, 6):
+                hub.down.discard(1)         # button 1 never reports release
+                if hub.link.lit.get(b) and b not in hub.down:
+                    seq += 2
+                    await hub.handle_event(ButtonEvent(b, seq))
+                    await asyncio.sleep(0.03)
+                    await hub.handle_event(ButtonEvent(b, seq + 1, event=EVENT_RELEASE))
+            await asyncio.sleep(0.001)
+
+    async with asyncio.timeout(30):
+        await holder()
+    played = [p[0].stem for p in hub.player.played]
+    assert "hold-intro" in played and "say-let_go" in played
+
+
+async def test_stopping_from_the_hub_button_takes_a_longer_hold(make_hub, themes_dir, tmp_path):
+    from playset_hub.events import EVENT_RELEASE
+
+    hub = voyage_hub(make_hub, themes_dir, tmp_path)
+    hub.stop_hold_s = 0.05
+    await hub.handle_event(ButtonEvent(6, 1))
+    await hub.handle_event(ButtonEvent(6, 2, event=EVENT_RELEASE))
+    assert await hub.start_voyage("spaceship", "long")
+    await hub.handle_event(ButtonEvent(6, 3))                      # down...
+    await hub.handle_event(ButtonEvent(6, 4, event=EVENT_LONG))    # ...3 s later, still down...
+    await hub.handle_event(ButtonEvent(6, 5, event=EVENT_RELEASE)) # ...but let go before the stop point
+    await asyncio.sleep(0.1)
+    assert hub.voyage is not None
+    await hub.handle_event(ButtonEvent(6, 6))
+    await hub.handle_event(ButtonEvent(6, 7, event=EVENT_LONG))
+    await asyncio.sleep(0.1)                                       # kept down: stops
+    assert hub.voyage is None

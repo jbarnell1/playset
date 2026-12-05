@@ -2,10 +2,11 @@
 name = "playset-hub"
 version = "0.1.0"
 description = "Playset Buttons hub: reads button presses from the ESP-NOW dongle, plays themed clips, serves the phone UI"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.9",
     "pyserial>=3.5",
+    "pychromecast>=14",
 ]
 
 [dependency-groups]

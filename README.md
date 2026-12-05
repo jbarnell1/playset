@@ -16,14 +16,24 @@ page. The button and hub firmware live elsewhere for now.
 
 Early. What works today:
 
-- `playset_hub/`: the service. Reads presses (serial dongle or typed on stdin), plays themed
-  clips through a local player, serves the phone UI, keeps settings, quiet hours and a volume
-  ceiling. Game logic plugs in through `modes.py`.
-- `tools/button_to_cast.py`: a stopgap bridge that watches the hub's USB serial port and casts
-  each button's clip to a Google Cast speaker.
+- Presses arrive from the hub over Wi-Fi (`sources.HubLink`), from a serial dongle, or typed
+  on stdin. The Wi-Fi link reconnects by itself and finds the hub by name (`playset.local`).
+- Sound goes to a Google Cast speaker (`cast.py`), found by its name and reconnected when it
+  comes back, or to a local player command.
+- The phone page picks themes and settings, and shows battery levels and anything that is
+  unreachable. Quiet hours and a volume ceiling apply to every press.
+- Lights: `hub.set_light()` lights a button and keeps it awake, for games (`modes.py`).
 
-Planned: Cast output and a Wi-Fi link to the hub inside the service, a container image,
-lit-button games.
+Planned: lit-button games, recording clips from the phone.
+
+## Run it at home
+
+```bash
+uv run python -m playset_hub --hub playset.local --cast "Speaker name"
+```
+
+Or as a container: see [`deploy/`](deploy/) (compose file, `env.example`, health check). The
+image is built by GitHub Actions on every push to `main`.
 
 ## Try it without hardware
 

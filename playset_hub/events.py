@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 PROTOCOL_VERSION = 1
 EVENT_PRESS = 1
+EVENT_CHECKIN = 4  # a button reporting its battery level; nobody pressed it
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class ButtonEvent:
 
 
 def parse_line(line: str) -> ButtonEvent | None:
-    """Parse one dongle JSON line. Returns None for anything that isn't a valid press."""
+    """Parse one JSON line from the hub or dongle. Returns None for anything that isn't a button event."""
     line = line.strip()
     if not line.startswith("{"):
         return None

@@ -5,12 +5,19 @@
     {"id": 2, "name": "Blue", "color": "#3e63dd"},
     {"id": 3, "name": "Green", "color": "#30a46c"},
     {"id": 4, "name": "Yellow", "color": "#f5d90a"},
-    {"id": 5, "name": "White", "color": "#f2f2f2"}
+    {"id": 5, "name": "White", "color": "#f2f2f2"},
+    {"id": 6, "name": "Hub", "color": "#e93d82", "clips_from": 1}
   ],
   "player_cmd": ["mpv", "--no-video", "--really-quiet", "--volume={volume}", "{path}"],
-  "low_battery_mv": 3500,
+  "low_battery_mv": 3700,
   "dedupe_window_s": 2.0,
   "queue_limit": 3,
   "host": "0.0.0.0",
-  "port": 8080
+  "port": 8080,
+  "hub_host": "",
+  "hub_port": 8377,
+  "cast_speaker": "",
+  "cast_max_level": 0.25,
+  "cast_base_url": "",
+  "cast_warm_minutes": 10
 }

@@ -12,7 +12,7 @@ from aiohttp import web
 from .config import Config
 from .hub import Hub
 from .player import RecordingPlayer, SubprocessPlayer
-from .sources import run_serial, run_stdin
+from .sources import HubLink, run_serial, run_stdin
 from .themes import ThemeLibrary
 from .web import create_app
 
@@ -27,6 +27,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     src = p.add_mutually_exclusive_group()
     src.add_argument("--serial", help="dongle serial port, e.g. /dev/ttyACM0 or COM5")
     src.add_argument("--stdin", action="store_true", help="type 1-5 + Enter to simulate presses")
+    p.add_argument("--hub", help="ESP32 hub address on the network (overrides hub_host in config)")
+    p.add_argument("--cast", help="Cast speaker name to play on (overrides cast_speaker in config)")
     p.add_argument("--no-audio", action="store_true", help="log clips instead of playing them")
     p.add_argument("--host", help="override bind address from config")
     p.add_argument("--port", type=int, help="override port from config")
@@ -37,15 +39,31 @@ def parse_args(argv=None) -> argparse.Namespace:
 async def main_async(args: argparse.Namespace) -> None:
     config = Config.load(args.config)
     library = ThemeLibrary(args.themes, button_count=len(config.buttons))
-    player = RecordingPlayer() if args.no_audio else SubprocessPlayer(config.player_cmd, config.queue_limit)
+    host, port = args.host or config.host, args.port or config.port
+    hub_host = args.hub or config.hub_host
+    cast_speaker = args.cast or config.cast_speaker
+    tasks: list[asyncio.Task] = []
+    if args.no_audio:
+        player = RecordingPlayer()
+    elif cast_speaker:
+        from .cast import CastPlayer
+
+        player = CastPlayer(cast_speaker, args.themes, port, max_level=config.cast_max_level,
+                            base_url=config.cast_base_url, warm_minutes=config.cast_warm_minutes)
+        tasks.append(asyncio.create_task(player.run()))
+    else:
+        player = SubprocessPlayer(config.player_cmd, config.queue_limit)
     hub = Hub(config, library, player, state_path=args.data / "state.json", press_log_path=args.data / "presses.csv")
     log.info("themes: %s (active: %s)", ", ".join(library.themes) or "none", hub.state.active_theme)
 
     runner = web.AppRunner(create_app(hub))
     await runner.setup()
-    host, port = args.host or config.host, args.port or config.port
     await web.TCPSite(runner, host, port).start()
     log.info("phone UI on http://%s:%d", host, port)
+
+    if hub_host:
+        hub.link = HubLink(hub_host, config.hub_port, hub.handle_event)
+        tasks.append(asyncio.create_task(hub.link.run()))
 
     await hub.startup()
 
@@ -56,6 +74,8 @@ async def main_async(args: argparse.Namespace) -> None:
             await run_stdin(hub.handle_event)
         await asyncio.Event().wait()  # web-only, or stdin closed: keep serving
     finally:
+        for task in tasks:
+            task.cancel()
         await runner.cleanup()
 
 

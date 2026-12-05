@@ -4,7 +4,7 @@ A Cast speaker plays one stream at a time, so clips sent one by one cut each oth
 each takes about a second to start. Instead the app keeps a single stream open (`/live.wav`,
 see web.py) and mixes into it: music loops underneath, voices and effects stack on top, and
 the music dips while someone is talking. The speaker buffers a fixed number of bytes, so a
-higher sample rate means less delay: at 96 kHz it plays about 0.75 s behind.
+heavier stream means less delay: 96 kHz 16-bit plays about 0.75 s behind, 192 kHz 32-bit about 0.35 s.
 
 Sounds live on named channels. A new sound replaces what is on its channel unless it is
 layered; "voice" is the channel that ducks the others listed in DUCKED.
@@ -103,8 +103,9 @@ class Voice:
 
 
 class Mixer:
-    def __init__(self, upsample: int = 2):
+    def __init__(self, upsample: int = 2, bits: int = 16):
         self.upsample = max(1, int(upsample))
+        self.bits = bits if bits in (16, 24, 32) else 16
         self.voices: list[Voice] = []
         self.last_render = 0.0
         self.last_sound = 0.0
@@ -173,15 +174,24 @@ class Mixer:
         self.voices = keep
         if keep:
             self.last_sound = self.last_render
-        out = (np.clip(mix, -1.0, 1.0) * 32767).astype("<i2")
+        mix = np.clip(mix, -1.0, 1.0)
         if self.upsample > 1:
-            out = np.repeat(out, self.upsample, axis=0)
-        return out.tobytes()
+            mix = np.repeat(mix, self.upsample, axis=0)
+        if self.bits == 16:
+            return (mix * 32767).astype("<i2").tobytes()
+        wide = (mix.astype(np.float64) * 2147483647).astype("<i4")
+        if self.bits == 32:
+            return wide.tobytes()
+        return wide.view(np.uint8).reshape(-1, 4)[:, 1:].tobytes()  # 24-bit: the top three bytes
 
     def wav_header(self) -> bytes:
         import struct
 
-        rate = self.rate
-        return (b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVEfmt "
-                + struct.pack("<IHHIIHH", 16, 1, 2, rate, rate * 4, 4, 16)
-                + b"data" + struct.pack("<I", 0xFFFFFFFF - 36))
+        rate, frame = self.rate, 2 * self.bits // 8
+        if self.bits == 16:
+            fmt = struct.pack("<HHIIHH", 1, 2, rate, rate * frame, frame, 16)
+        else:  # more than 16 bits needs the extensible header
+            fmt = (struct.pack("<HHIIHHHHIH", 0xFFFE, 2, rate, rate * frame, frame, self.bits, 22, self.bits, 3, 1)
+                   + bytes.fromhex("000000001000800000aa00389b71"))
+        return (b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt
+                + b"data" + struct.pack("<I", 0xFFFFFF00))

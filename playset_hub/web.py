@@ -179,7 +179,7 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
 
     loop = asyncio.get_running_loop()
     mine = mixer.listener = object()  # a newer listener takes over from an older one
-    log.info("live stream opened by %s at %d Hz", request.remote, mixer.rate)
+    log.info("live stream opened by %s at %d Hz, %d bits", request.remote, mixer.rate, mixer.bits)
     try:
         await resp.write(mixer.wav_header())
         start, sent = loop.time(), 0

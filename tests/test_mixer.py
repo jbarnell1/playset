@@ -80,3 +80,13 @@ async def test_live_stream_route(aiohttp_client, make_hub):
     await resp.content.readexactly(4 * 480)
     assert hub.player.mixer.attached
     resp.close()
+
+
+def test_wider_samples():
+    for bits in (24, 32):
+        m = Mixer(upsample=1, bits=bits)
+        m.play(tone(0.5), "a")
+        raw = m.render(10)
+        assert len(raw) == 10 * 2 * bits // 8 and len(m.wav_header()) == 68
+        top = int.from_bytes(raw[-(bits // 8):], "little", signed=True)   # last sample
+        assert abs(top / 2 ** (bits - 1) - 0.5) < 0.001

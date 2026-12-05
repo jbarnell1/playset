@@ -64,9 +64,11 @@ class Config:
     cast_warm_minutes: float = 10.0
     # Mix every sound live into one stream (music under voices, sounds that overlap). False =
     # send clips one at a time. The stream is 48 kHz times cast_stream_upsample: the speaker
-    # buffers a fixed number of bytes, so 2 plays about 0.75 s behind and 4 about 0.5 s.
+    # buffers about 200 kB, so a heavier stream plays sooner: upsample 2 at 16 bits is about
+    # 0.75 s behind, 4 at 16 bits 0.5 s, 4 at 32 bits 0.35 s (12 Mbit/s over Wi-Fi).
     cast_stream: bool = True
     cast_stream_upsample: int = 2
+    cast_stream_bits: int = 16  # 16, 24 or 32
 
     @classmethod
     def load(cls, path: Path | None) -> "Config":

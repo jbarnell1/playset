@@ -51,6 +51,8 @@ class Config:
     port: int = 8080
     # ESP32 hub on the network (address or name). Empty = no Wi-Fi link to a hub.
     hub_host: str = ""
+    hub_button: int = 6  # the button wired to the hub: mains powered, so always in a voyage's crew
+    voyage_audio_lag_s: float = 0.8  # how long the speaker takes to start a clip
     hub_port: int = 8377
     # Google Cast speaker to play on, by its name in the Google Home app. Empty = local player_cmd.
     cast_speaker: str = ""
@@ -115,6 +117,7 @@ class State:
     active_theme: str | None = None
     volume: int = 50
     play_mode: str = "interrupt"
+    voyage_length: str = "normal"
     quiet_hours: QuietHours = field(default_factory=QuietHours)
 
     @classmethod
@@ -129,6 +132,8 @@ class State:
             state.volume = int(data.get("volume", state.volume))
             if data.get("play_mode") in PLAY_MODES:
                 state.play_mode = data["play_mode"]
+            if data.get("voyage_length") in ("short", "normal", "long"):
+                state.voyage_length = data["voyage_length"]
             qh = data.get("quiet_hours") or {}
             state.quiet_hours = QuietHours(
                 enabled=bool(qh.get("enabled", False)),

@@ -58,6 +58,15 @@
   .switch { display: flex; align-items: center; justify-content: space-between; }
   .switch input { width: 28px; height: 28px; accent-color: var(--accent); }
   .big { width: 100%; margin-top: 8px; }
+  .big.go { background: var(--accent); color: #1a1300; font-weight: 650; font-size: 18px; padding: 18px; }
+  #voyage-length { grid-template-columns: repeat(3, 1fr); }
+  .hint.pad { color: var(--muted); font-size: 13px; padding: 10px 4px; }
+  progress { width: 100%; height: 12px; margin-top: 10px; accent-color: var(--accent); }
+  .stickers { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin-bottom: 14px; }
+  .sticker { background: var(--panel); border-radius: 14px; padding: 10px 6px; text-align: center; font-size: 12px; color: var(--muted); }
+  .sticker .i { display: block; font-size: 30px; }
+  .sticker.missing .i { filter: grayscale(1); opacity: .25; }
+  .sticker.found { color: var(--text); }
 
   nav { position: fixed; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(4, 1fr);
     background: rgba(15,18,34,.96); border-top: 1px solid #262c4d; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); }
@@ -89,14 +98,35 @@
   <div id="buttons"></div>
 </section>
 
-<section id="tab-record">
-  <h2>Recordings</h2>
-  <div class="field">
-    <label>Coming in phase 3</label>
-    <div class="hint">Record in the browser, upload a voice memo, or type a line for Piper. For now, put recordings in a
-      <code>themes/&lt;theme&gt;/button-N/</code> folder on a computer and send them to the hub with
-      <code>upload_theme.py</code> (ESP32 hub), or copy them onto the Pi, then tap “Reload themes” in Settings.</div>
+<section id="tab-voyage">
+  <h2>Voyage</h2>
+  <div class="field" id="voyage-none" style="display:none">
+    <div class="hint">No theme has a voyage yet.</div>
   </div>
+  <div class="field" id="voyage-running" style="display:none">
+    <label id="voyage-title"></label>
+    <div class="hint" id="voyage-now"></div>
+    <progress id="voyage-progress" max="1" value="0"></progress>
+    <button class="big" id="voyage-stop">Stop the voyage</button>
+  </div>
+  <div id="voyage-setup">
+    <div class="field">
+      <label>Where to?</label>
+      <div class="seg" id="voyage-theme"></div>
+    </div>
+    <div class="field">
+      <label>How long?</label>
+      <div class="seg" id="voyage-length">
+        <button data-length="short">5 min</button>
+        <button data-length="normal">10 min</button>
+        <button data-length="long">15 min</button>
+      </div>
+    </div>
+    <button class="big go" id="voyage-start">Start the voyage</button>
+    <div class="hint pad">Or hold the hub's button for 3 seconds: it starts a surprise voyage, and stops one that is running.</div>
+  </div>
+  <h2>Sticker book <span class="sub" id="voyage-count"></span></h2>
+  <div id="stickers"></div>
 </section>
 
 <section id="tab-settings">
@@ -130,7 +160,7 @@
 <nav>
   <button data-tab="themes" class="on"><span class="i">🎭</span>Themes</button>
   <button data-tab="buttons"><span class="i">🔴</span>Buttons</button>
-  <button data-tab="record"><span class="i">🎙️</span>Record</button>
+  <button data-tab="voyage"><span class="i">🧭</span>Voyage</button>
   <button data-tab="settings"><span class="i">⚙️</span>Settings</button>
 </nav>
 <div class="toast" id="toast"></div>
@@ -220,6 +250,8 @@ function render() {
   if (document.activeElement !== $("#qh-start")) $("#qh-start").value = st.quiet_hours.start;
   if (document.activeElement !== $("#qh-end")) $("#qh-end").value = st.quiet_hours.end;
 
+  renderVoyage();
+
   // ESP32 hub only: the MAC to put in button firmware, and storage use.
   if (s.hub) {
     const mb = (n) => (n / 1048576).toFixed(1);
@@ -227,6 +259,54 @@ function render() {
     $("#hub-info-text").textContent =
       `MAC ${s.hub.mac} · IP ${s.hub.ip} · Wi-Fi channel ${s.hub.channel} · ` +
       `sounds ${mb(s.hub.storage_used)} of ${mb(s.hub.storage_total)} MB`;
+  }
+}
+
+let voyageTheme = "";  // "" = surprise me
+
+function renderVoyage() {
+  const v = state.voyage;
+  if (!v) return;
+  const run = v.running;
+  $("#voyage-none").style.display = v.themes.length ? "none" : "block";
+  $("#voyage-running").style.display = run ? "block" : "none";
+  $("#voyage-setup").style.display = !run && v.themes.length ? "block" : "none";
+  if (run) {
+    $("#voyage-title").textContent = run.title;
+    $("#voyage-now").textContent = run.step ? `${run.now} · part ${run.step} of ${run.steps} · ${"⭐".repeat(run.stars)}` : run.now;
+    $("#voyage-progress").value = run.steps ? run.step / run.steps : 0;
+  }
+  const pick = $("#voyage-theme");
+  pick.innerHTML = "";
+  for (const t of [{ id: "", title: "🎲 Surprise me" }, ...v.themes]) {
+    const el = document.createElement("button");
+    const theme = state.themes.find(x => x.id === t.id);
+    el.textContent = theme ? `${theme.icon || ""} ${theme.name}` : t.title;
+    el.className = t.id === voyageTheme ? "on" : "";
+    el.onclick = () => { voyageTheme = t.id; renderVoyage(); };
+    pick.appendChild(el);
+  }
+  document.querySelectorAll("#voyage-length button").forEach(b => b.classList.toggle("on", b.dataset.length === v.length));
+  $("#voyage-count").textContent = v.count ? `(${v.count} voyage${v.count === 1 ? "" : "s"} so far)` : "";
+  const book = $("#stickers");
+  book.innerHTML = "";
+  for (const t of v.themes) {
+    if (!t.treasures.length) continue;
+    const theme = state.themes.find(x => x.id === t.id);
+    const head = document.createElement("div");
+    head.className = "sub";
+    head.textContent = `${theme ? theme.name : t.title}: ${t.treasures.filter(x => x.found).length} of ${t.treasures.length}`;
+    const grid = document.createElement("div");
+    grid.className = "stickers";
+    for (const x of t.treasures) {
+      const el = document.createElement("div");
+      el.className = "sticker " + (x.found ? "found" : "missing");
+      el.innerHTML = `<span class="i"></span><span class="n"></span>`;
+      el.querySelector(".i").textContent = x.icon;
+      el.querySelector(".n").textContent = x.found ? x.name : "?";
+      grid.appendChild(el);
+    }
+    book.append(head, grid);
   }
 }
 
@@ -240,10 +320,13 @@ async function saveSettings(patch) {
   catch (e) { toast("Couldn't save"); }
 }
 
-document.querySelectorAll("nav button").forEach(btn => btn.onclick = () => {
-  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b === btn));
-  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + btn.dataset.tab));
-});
+function showTab(tab) {
+  if (!document.getElementById("tab-" + tab)) return;
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("active", s.id === "tab-" + tab));
+}
+document.querySelectorAll("nav button").forEach(btn => btn.onclick = () => { location.hash = btn.dataset.tab; showTab(btn.dataset.tab); });
+showTab(location.hash.slice(1));  // a link can open a tab directly, e.g. /#voyage
 $("#volume").addEventListener("change", e => saveSettings({ volume: +e.target.value }));
 $("#volume").addEventListener("input", e => $("#volume-label").textContent = Math.min(+e.target.value, state.settings.max_volume));
 document.querySelectorAll("#play-mode button").forEach(b => b.onclick = () => saveSettings({ play_mode: b.dataset.mode }));
@@ -251,6 +334,12 @@ const saveQuiet = () => saveSettings({ quiet_hours: { enabled: $("#qh-on").check
 ["#qh-on", "#qh-start", "#qh-end"].forEach(id => $(id).addEventListener("change", saveQuiet));
 $("#reload").onclick = async () => { state = await api("/api/themes/reload", {}); render(); toast("Themes reloaded"); };
 $("#stop").onclick = () => api("/api/stop", {});
+document.querySelectorAll("#voyage-length button").forEach(b => b.onclick = () => { state.voyage.length = b.dataset.length; renderVoyage(); });
+$("#voyage-start").onclick = async () => {
+  try { state = await api("/api/voyage/start", { theme: voyageTheme || null, length: state.voyage.length }); render(); toast("Off we go!"); }
+  catch (e) { toast("Couldn't start"); }
+};
+$("#voyage-stop").onclick = async () => { state = await api("/api/voyage/stop", {}); render(); };
 
 refresh();
 setInterval(refresh, 3000);

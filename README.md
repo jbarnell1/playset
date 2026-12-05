@@ -58,3 +58,15 @@ uv run pytest
 | `data/` | Written by the app: state and a press log. |
 | `themes/<id>/button-N/*.wav` | Clips. Several per button = random pick. |
 | `themes/<id>/theme.json` | Optional `{"name": "...", "icon": "🚀"}`. |
+
+## Voyages
+
+A voyage is a 5 to 15 minute story game for the lit buttons, put together fresh each run from a
+theme's shuffled pieces: a roll call, a handful of short games (follow the light, pump, chase,
+echo, freeze, press together, choose a path), a surprise visitor or two, a finale and a treasure
+for the sticker book. Nobody can lose; a slow crew gets a nudge, then help.
+
+Start one from the Voyage tab (pick the theme and length), or hold the hub's own button for
+3 seconds for a surprise theme. The same hold stops a voyage that is running. A theme can run
+voyages once it has `voyage/voyage.json`; the format is described at the top of
+`playset_hub/voyage.py`.

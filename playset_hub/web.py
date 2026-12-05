@@ -32,6 +32,8 @@ def create_app(hub: Hub) -> web.Application:
         web.post("/api/buttons/{id}/preview", preview_button),
         web.post("/api/buttons/{id}/press", simulate_press),
         web.post("/api/stop", stop_audio),
+        web.post("/api/voyage/start", start_voyage),
+        web.post("/api/voyage/stop", stop_voyage),
         web.post("/api/buttons/{id}/light", set_light),
         web.get("/clips/_silence.wav", silence),
         web.get("/clips/{path:.+}", clip),
@@ -116,6 +118,26 @@ async def simulate_press(request: web.Request) -> web.Response:
 async def stop_audio(request: web.Request) -> web.Response:
     await request.app[HUB_KEY].player.stop()
     return web.json_response({"ok": True})
+
+
+async def start_voyage(request: web.Request) -> web.Response:
+    """{"theme": "spaceship" (omit for a random one), "length": "short" | "normal" | "long"}"""
+    hub = request.app[HUB_KEY]
+    data = await _json_body(request)
+    theme = data.get("theme") or None
+    if theme is not None and theme not in hub.voyage_themes():
+        raise web.HTTPBadRequest(text="no voyage for that theme")
+    if hub.voyage:
+        await hub.stop_voyage()
+    if not await hub.start_voyage(data.get("theme") or None, data.get("length"), force=True):
+        raise web.HTTPBadRequest(text="no voyage for that theme")
+    return web.json_response(hub.snapshot())
+
+
+async def stop_voyage(request: web.Request) -> web.Response:
+    hub = request.app[HUB_KEY]
+    await hub.stop_voyage()
+    return web.json_response(hub.snapshot())
 
 
 async def set_light(request: web.Request) -> web.Response:

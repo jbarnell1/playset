@@ -53,7 +53,8 @@ async def main_async(args: argparse.Namespace) -> None:
         tasks.append(asyncio.create_task(player.run()))
     else:
         player = SubprocessPlayer(config.player_cmd, config.queue_limit)
-    hub = Hub(config, library, player, state_path=args.data / "state.json", press_log_path=args.data / "presses.csv")
+    hub = Hub(config, library, player, state_path=args.data / "state.json", press_log_path=args.data / "presses.csv",
+              voyage_log_path=args.data / "voyages.json")
     log.info("themes: %s (active: %s)", ", ".join(library.themes) or "none", hub.state.active_theme)
 
     runner = web.AppRunner(create_app(hub))

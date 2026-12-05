@@ -14,6 +14,7 @@ the noise. Each intro must tell the crew exactly what to do with the buttons for
   freeze    hands off until the lights come on, then press
   together  two buttons blink; press both at the same time
   choose    two buttons light in turn, one for each way to go; press the one you want
+  hold      one button blinks; press it and keep it down until told to let go
 """
 
 THEME = {
@@ -144,12 +145,32 @@ THEME = {
             "N: We are home. That was a wobbly ride, and we made it together. | S: I love wobbly rides!",
             "N: Landing complete. A bumpy trip, and a happy one. Thank you, crew.",
         ],
+        "hold_on": [
+            "N: Keep holding. Don't let go yet.",
+            "S: Hold it, hold it! Press it down again and keep it there!",
+        ],
+        "let_go": [
+            "N: And, let go. Well held.",
+            "S: Okay, let go! You did it!",
+        ],
         "cancel": [
             "N: Voyage paused. Flying home now. See you next time, crew.",
             "S: Okay! Parking the spaceship. Bye for now!",
         ],
     },
     "encounters": [
+        {"id": "shield-hold", "name": "Hold the shields", "kind": "hold", "seconds": 4,
+         "sfx": ("A soft shower of tiny space pebbles pattering gently on a spaceship hull, light and sparkly, cinematic", 3),
+         "loop": ("Steady sci-fi energy shield holding strong, smooth deep resonant hum with a gentle shimmer, cinematic", 5),
+         "intro": ["N: A sprinkle of space pebbles is coming. One button is blinking. Press it, and keep it pressed down, to hold the shields up. Don't let go until I say.",
+                   "S: Pebbles! Press the blinking button and hold it down! Keep holding until we say let go!"],
+         "win": ["N: Every pebble bounced right off. The shields held.", "S: Ping, ping, ping! Not a scratch!"]},
+        {"id": "space-photo", "name": "Hold still for a photo", "kind": "hold", "seconds": 5,
+         "sfx": ("A big space telescope turning slowly into place, smooth precise motors and a soft lock, cinematic", 3),
+         "loop": ("Gentle steady electronic focusing tone, soft and calm, slowly brightening, cinematic", 5),
+         "intro": ["N: I can see a beautiful planet, far away. Let's take its picture. Press the blinking button and hold it down to keep the telescope very still. Don't let go until I say.",
+                   "N: Picture time. Press the blinking button, and keep holding it, so the picture is not wobbly."],
+         "win": ["N: Click. What a lovely picture. I will hang it on the wall.", "S: Say cheese, planet! That's a good one!"]},
         {"id": "asteroids", "name": "Asteroid field", "kind": "follow", "steps": 4,
          "sfx": ("Cinematic asteroid field, huge space rocks tumbling slowly past with deep low rumbles, film sound design", 4),
          "intro": ["N: Big space rocks are tumbling all around us. I will call a station. Press the button that blinks to steer us through.",

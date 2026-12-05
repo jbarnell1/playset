@@ -14,6 +14,7 @@ the noise. Each intro must tell the crew exactly what to do with the buttons for
   freeze    hands off until the lights come on, then press
   together  two buttons blink; press both at the same time
   choose    two buttons light in turn, one for each way to go; press the one you want
+  hold      one button blinks; press it and keep it down until told to let go
 """
 
 THEME = {
@@ -151,12 +152,32 @@ THEME = {
             "N: We are home. That was a wobbly dive, and we made it together. | S: I love wobbly dives!",
             "N: Up we come. A splashy trip, and a happy one. Thank you, crew.",
         ],
+        "hold_on": [
+            "N: Keep holding. Don't let go yet.",
+            "S: Hold it, hold it! Press it down again and keep it there!",
+        ],
+        "let_go": [
+            "N: And, let go. Beautifully done.",
+            "S: Okay, let go! You did it!",
+        ],
         "cancel": [
             "N: Voyage paused. Floating back up now. See you next time, crew.",
             "S: Okay! Parking the submarine. Bye for now!",
         ],
     },
     "encounters": [
+        {"id": "whale-note", "name": "The long whale note", "kind": "hold", "seconds": 4,
+         "sfx": ("A distant whale calling softly across deep water, long gentle rising note, cinematic", 3.5),
+         "loop": ("One long warm low whale song note, sustained and gentle, resonating underwater, cinematic", 5),
+         "intro": ["N: The whales are singing, and we can sing back. Whales sing very long notes. One button is blinking. Press it, and keep it pressed down. Don't let go until I say.",
+                   "S: Let's sing to the whales! Press the blinking button and hold it down for a long, long note!"],
+         "win": ["N: Listen. They are singing back to us.", "S: They liked our song! They really liked it!"]},
+        {"id": "gentle-arm", "name": "The gentle arm", "kind": "hold", "seconds": 5,
+         "sfx": ("A small robotic arm unfolding from a submarine underwater, soft smooth servo motors, muffled, cinematic", 3),
+         "loop": ("Slow steady underwater servo motor hum, smooth and careful, cinematic", 5),
+         "intro": ["N: A little starfish is stuck upside down on the sand. Our helper arm can turn it over, very gently. Press the blinking button and hold it down. Don't let go until I say.",
+                   "N: Let's help that starfish. Hold the blinking button down, nice and steady, while the arm lifts it."],
+         "win": ["N: There. The starfish is the right way up, and it is waving one arm at us.", "S: Happy starfish! Good job, crew!"]},
         {"id": "coral-garden", "name": "Coral garden", "kind": "follow", "steps": 4,
          "sfx": ("Gliding through a living coral reef underwater, soft crackling reef sounds and gentle swirling water, "
                  "cinematic film sound design", 4),

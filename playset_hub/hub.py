@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import PLAY_MODES, Config, QuietHours, State
-from .events import EVENT_CHECKIN, EVENT_LONG, EVENT_PRESS, ButtonEvent, Deduper
+from .events import EVENT_CHECKIN, EVENT_LONG, EVENT_PRESS, EVENT_RELEASE, ButtonEvent, Deduper
 from .modes import FreePlayMode, Mode
 from .player import Player
 from .themes import ClipPicker, ThemeLibrary
@@ -52,6 +52,10 @@ class Hub:
         self.press_log_path = Path(press_log_path) if press_log_path else None
         self.picker = picker or ClipPicker()
         self.deduper = Deduper(config.dedupe_window_s, clock=clock)
+        self.down: set[int] = set()       # buttons pressed and not yet let go (as far as we know)
+        self.can_hold: set[int] = set()   # buttons that report being let go
+        self.stop_hold_s = 3.0            # extra hold, after the 3 s long press, that stops a voyage
+        self._stop_hold: asyncio.Task | None = None
         self._now = now
         self.state = State.load(self.state_path)
         self.mode: Mode = FreePlayMode()
@@ -102,20 +106,38 @@ class Hub:
         if event.event == EVENT_CHECKIN:
             log.info("button %d checked in: %d mV", event.button, event.battery_mv)
             return True
+        if event.event == EVENT_RELEASE:
+            self.down.discard(event.button)
+            self.can_hold.add(event.button)  # this button's firmware tells us when it is let go
+            return True
         if event.event == EVENT_LONG:
-            # Holding the hub's button starts a voyage in a random theme, or stops the one running.
-            if self.voyage:
-                await self.stop_voyage()
-            else:
+            # Holding the hub's button for 3 s starts a voyage in a random theme. Stopping one takes
+            # twice as long, so a hand resting on the button mid-game doesn't end it, and a game
+            # that asks for that button to be held is left alone.
+            voyage = self.voyage
+            if voyage is None:
                 await self.start_voyage()
+            elif voyage.holding == event.button:
+                pass
+            elif event.button in self.can_hold:
+                self._stop_hold = asyncio.create_task(self._stop_if_still_held(event.button))
+            else:
+                await self.stop_voyage()
             return True
         if event.event != EVENT_PRESS:
             return True
+        self.down.add(event.button)
         status.last_press = event.received_at
         status.presses += 1
         self._log_press(event)
         await self.mode.on_press(self, event)
         return True
+
+    async def _stop_if_still_held(self, button: int) -> None:
+        await asyncio.sleep(self.stop_hold_s)
+        voyage = self.voyage
+        if voyage is not None and button in self.down and voyage.holding != button:
+            await self.stop_voyage()
 
     def set_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
         """Light a button (0 off, 1 on, 2 blink, 3 fast blink) and keep it awake. 0 = every button.

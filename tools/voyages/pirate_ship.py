@@ -16,6 +16,7 @@ tell the crew exactly what to do with the buttons for its kind:
   freeze    hands off until the lights come on, then press
   together  two buttons blink; press both at the same time
   choose    two buttons light in turn, one for each way to go; press the one you want
+  hold      one button blinks; press it and keep it down until told to let go
 """
 
 THEME = {
@@ -160,12 +161,32 @@ THEME = {
             "N: We are home. That was a wobbly, splashy voyage, and we made it together. | S: I love wobbly voyages!",
             "N: Anchor down. A bumpy trip, and a happy one. Thank you, shipmates.",
         ],
+        "hold_on": [
+            "N: Keep holding, shipmate. Don't let go yet.",
+            "S: Hold it! Hold it! Press it down again and keep it there!",
+        ],
+        "let_go": [
+            "N: And, let go. Well held, shipmate.",
+            "S: Let go! Let go! You did it!",
+        ],
         "cancel": [
             "N: Voyage paused. Sailing home now. See you next time, shipmates.",
             "S: Okay! Parking the pirate ship. Bye for now!",
         ],
     },
     "encounters": [
+        {"id": "rope-hold", "name": "Hold the rope", "kind": "hold", "seconds": 4,
+         "sfx": ("A big canvas sail being hauled up a wooden mast, rope running through creaking pulleys, cinematic film sound design", 3),
+         "loop": ("A thick ship's rope pulled tight and held, slow steady creak of rope and timber, cinematic", 5),
+         "intro": ["N: The big sail is going up, and I need a strong pirate to hold the rope. One button is blinking. Press it, and keep it pressed down. Don't let go until I say.",
+                   "S: Hold the rope! Press the blinking button and keep holding! Don't let go!"],
+         "win": ["N: The sail is up and tied tight. Strong work.", "S: Strong pirate! Strong pirate!"]},
+        {"id": "spyglass-hold", "name": "Hold the spyglass still", "kind": "hold", "seconds": 5,
+         "sfx": ("A brass telescope sliding open section by section with soft metallic clicks, cinematic", 2.5),
+         "loop": ("Calm open sea breeze with a soft steady shimmering tone of anticipation, gentle, cinematic", 5),
+         "intro": ["N: I think I see an island, far away. Press the blinking button and hold it down to keep my spyglass very still. Don't let go until I say.",
+                   "N: Something is out there on the sea. Hold the blinking button down, nice and steady, so I can look."],
+         "win": ["N: There it is. An island with one tall palm tree. Well spotted.", "S: Land ho! Pickles saw it first!"]},
         {"id": "islands", "name": "Little islands", "kind": "follow", "steps": 4,
          "sfx": ("Cinematic wooden sailing ship gliding between small islands, waves washing softly onto sand, "
                  "palm leaves rustling in a warm breeze, film sound design", 4),

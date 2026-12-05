@@ -65,3 +65,114 @@ async def run_stdin(handler: EventHandler) -> None:
         for token in line.split():
             if token.isdigit():
                 await handler(ButtonEvent(button=int(token), seq=next(seq)))
+
+
+class HubLink:
+    """Wi-Fi link to the ESP32 hub: button events in, light commands out.
+
+    The hub listens on a TCP port and speaks newline-delimited JSON. This side connects
+    and keeps reconnecting with backoff, so the hub can be unplugged or moved without anyone
+    restarting anything. A host ending in ".local" (the hub announces "playset.local") is
+    looked up again on every attempt, so the router can hand the hub a new address too.
+    """
+
+    PING_S = 10.0     # ask the hub for a hello this often...
+    SILENT_S = 25.0   # ...and reconnect if it has said nothing for this long
+    BACKOFF_S = (1, 2, 4, 8, 15)
+
+    def __init__(self, host: str, port: int, handler: EventHandler):
+        self.host = host
+        self.port = port
+        self._handler = handler
+        self._writer: asyncio.StreamWriter | None = None
+        self.connected = False
+        self.info: dict = {}
+        self.last_lit: dict[int, bool] = {}
+        self.error: str | None = None
+        self.address: str | None = None
+
+    def status(self) -> dict:
+        return {"host": self.host, "address": self.address, "connected": self.connected,
+                "info": self.info, "error": self.error}
+
+    async def _resolve(self) -> str:
+        if not self.host.lower().rstrip(".").endswith(".local"):
+            return self.host
+        from zeroconf import AddressResolver, IPVersion
+
+        from .net import shared_zeroconf
+
+        resolver = AddressResolver(self.host.rstrip(".") + ".")
+        if not await resolver.async_request(shared_zeroconf(), 3000):
+            raise OSError(f"{self.host} not found on the network")
+        return str(resolver.ip_addresses_by_version(IPVersion.V4Only)[0])
+
+    def send_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
+        return self._send({"t": "light", "b": int(button), "light": int(light), "ms": int(ms), "awake": int(awake_s)})
+
+    def _send(self, msg: dict) -> bool:
+        if not self._writer or self._writer.is_closing():
+            return False
+        self._writer.write((json.dumps(msg, separators=(",", ":")) + "\n").encode())
+        return True
+
+    async def run(self) -> None:
+        attempt = 0
+        while True:
+            try:
+                self.address = await self._resolve()
+                reader, writer = await asyncio.wait_for(asyncio.open_connection(self.address, self.port), timeout=6)
+            except (OSError, asyncio.TimeoutError) as exc:
+                self.error = str(exc) or type(exc).__name__
+                delay = self.BACKOFF_S[min(attempt, len(self.BACKOFF_S) - 1)]
+                if attempt in (0, len(self.BACKOFF_S)):
+                    log.warning("hub %s:%d unreachable (%s); retrying", self.host, self.port, self.error)
+                attempt += 1
+                await asyncio.sleep(delay)
+                continue
+            attempt = 0
+            self._writer, self.connected, self.error = writer, True, None
+            log.info("hub connected at %s:%d", self.address, self.port)
+            pinger = asyncio.create_task(self._ping())
+            try:
+                await self._read(reader)
+            except (OSError, asyncio.TimeoutError) as exc:
+                self.error = str(exc) or "hub went silent"
+            finally:
+                pinger.cancel()
+                self.connected, self._writer = False, None
+                writer.close()
+                log.warning("hub link lost (%s); reconnecting", self.error or "closed")
+            await asyncio.sleep(1)
+
+    async def _ping(self) -> None:
+        while True:
+            await asyncio.sleep(self.PING_S)
+            self._send({"t": "hello"})
+
+    async def _read(self, reader: asyncio.StreamReader) -> None:
+        while True:
+            raw = await asyncio.wait_for(reader.readline(), timeout=self.SILENT_S)
+            if not raw:
+                self.error = "hub closed the connection"
+                return
+            line = raw.decode("utf-8", errors="replace")
+            event = parse_line(line)
+            if event is not None:
+                await self._handler(event)
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("t") == "hello":
+                if msg != self.info:
+                    log.info("hub: %s", msg)
+                self.info = msg
+            elif msg.get("t") == "lit":
+                try:
+                    self.last_lit[int(msg["b"])] = bool(msg.get("ok"))
+                except (KeyError, TypeError, ValueError):
+                    pass

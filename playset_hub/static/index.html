@@ -77,6 +77,7 @@
   <span class="sub" id="status">connecting…</span>
 </header>
 <div class="quiet" id="quiet">Quiet hours: buttons are silent right now.</div>
+<div class="quiet" id="trouble"></div>
 
 <section id="tab-themes" class="active">
   <h2>Pick a theme</h2>
@@ -172,6 +173,13 @@ function render() {
   $("#status").textContent = s.active_theme
     ? (s.themes.find(t => t.id === s.active_theme) || {}).name || s.active_theme : "no theme";
   $("#quiet").style.display = s.quiet_now ? "block" : "none";
+  const trouble = [];
+  if (s.link && !s.link.connected) trouble.push("Can't reach the hub. Is it plugged in?");
+  if (s.speaker && !s.speaker.connected) trouble.push(`Can't find the speaker "${s.speaker.name}".`);
+  const low = s.buttons.filter(b => b.battery_low).map(b => b.name);
+  if (low.length) trouble.push(`Charge: ${low.join(", ")}.`);
+  $("#trouble").textContent = trouble.join(" ");
+  $("#trouble").style.display = trouble.length ? "block" : "none";
 
   const themes = $("#themes");
   themes.innerHTML = s.themes.length ? "" : `<div class="empty">No themes yet. Add folders under <code>themes/</code> on the hub.</div>`;

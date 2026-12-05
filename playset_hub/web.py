@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import itertools
+import wave
 from pathlib import Path
 
 from aiohttp import web
@@ -23,12 +25,16 @@ def create_app(hub: Hub) -> web.Application:
         web.get("/", index),
         web.get("/manifest.webmanifest", manifest),
         web.get("/api/state", get_state),
+        web.get("/healthz", healthz),
         web.post("/api/theme", set_theme),
         web.post("/api/themes/reload", reload_themes),
         web.post("/api/settings", update_settings),
         web.post("/api/buttons/{id}/preview", preview_button),
         web.post("/api/buttons/{id}/press", simulate_press),
         web.post("/api/stop", stop_audio),
+        web.post("/api/buttons/{id}/light", set_light),
+        web.get("/clips/_silence.wav", silence),
+        web.get("/clips/{path:.+}", clip),
     ])
     return app
 
@@ -110,3 +116,51 @@ async def simulate_press(request: web.Request) -> web.Response:
 async def stop_audio(request: web.Request) -> web.Response:
     await request.app[HUB_KEY].player.stop()
     return web.json_response({"ok": True})
+
+
+async def set_light(request: web.Request) -> web.Response:
+    """Light a button and keep it awake: {"light": 0-3, "ms": 0, "awake": 30}. Button 0 = all."""
+    hub = request.app[HUB_KEY]
+    data = await _json_body(request)
+    try:
+        light, ms, awake = int(data.get("light", 1)), int(data.get("ms", 0)), int(data.get("awake", 30))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="light, ms and awake must be numbers")
+    return web.json_response({"sent": hub.set_light(_button_id(request), light, ms, awake)})
+
+
+async def clip(request: web.Request) -> web.FileResponse:
+    """Clip files, for a Cast speaker to fetch. Only audio under the themes folder."""
+    from .themes import AUDIO_EXTS
+
+    root = request.app[HUB_KEY].library.root.resolve()
+    path = (root / request.match_info["path"]).resolve()
+    if root not in path.parents or path.suffix.lower() not in AUDIO_EXTS or not path.is_file():
+        raise web.HTTPNotFound()
+    return web.FileResponse(path)
+
+
+def _silence_wav(seconds: float = 0.25, rate: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"\x00\x00" * int(rate * seconds))
+    return buf.getvalue()
+
+
+async def silence(request: web.Request) -> web.Response:
+    return web.Response(body=_silence_wav(), content_type="audio/wav")
+
+
+async def healthz(request: web.Request) -> web.Response:
+    """For monitoring: the app is up, and whether it can reach the hub and the speaker."""
+    hub = request.app[HUB_KEY]
+    snap = hub.snapshot()
+    return web.json_response({
+        "ok": True,
+        "hub": snap["link"]["connected"] if snap["link"] else None,
+        "speaker": snap["speaker"]["connected"] if snap["speaker"] else None,
+        "low_battery": [b["id"] for b in snap["buttons"] if b["battery_low"]],
+    })

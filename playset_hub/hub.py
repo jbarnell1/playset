@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import PLAY_MODES, Config, QuietHours, State
-from .events import ButtonEvent, Deduper
+from .events import EVENT_CHECKIN, EVENT_PRESS, ButtonEvent, Deduper
 from .modes import FreePlayMode, Mode
 from .player import Player
 from .themes import ClipPicker, ThemeLibrary
@@ -23,6 +23,7 @@ class ButtonStatus:
     id: int
     battery_mv: int = 0
     last_press: float | None = None
+    last_seen: float | None = None  # last press or check-in
     rssi: int = 0
     presses: int = 0
 
@@ -49,6 +50,7 @@ class Hub:
         self._now = now
         self.state = State.load(self.state_path)
         self.mode: Mode = FreePlayMode()
+        self.link = None  # sources.HubLink when the hub is reached over Wi-Fi
         self.buttons = {int(b["id"]): ButtonStatus(int(b["id"])) for b in config.buttons}
         if self.library.get(self.state.active_theme) is None:
             self.state.active_theme = next(iter(self.library.themes), None)
@@ -78,16 +80,29 @@ class Hub:
             log.debug("dropped duplicate button=%d seq=%d", event.button, event.seq)
             return False
         status = self.buttons.setdefault(event.button, ButtonStatus(event.button))
-        status.last_press = event.received_at
+        status.last_seen = event.received_at
         status.rssi = event.rssi
-        status.presses += 1
         if event.battery_mv:
             status.battery_mv = event.battery_mv
-        self._log_press(event)
         if self.is_battery_low(status):
             log.warning("button %d battery low: %d mV", event.button, status.battery_mv)
+        if event.event == EVENT_CHECKIN:
+            log.info("button %d checked in: %d mV", event.button, event.battery_mv)
+            return True
+        if event.event != EVENT_PRESS:
+            return True
+        status.last_press = event.received_at
+        status.presses += 1
+        self._log_press(event)
         await self.mode.on_press(self, event)
         return True
+
+    def set_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
+        """Light a button (0 off, 1 on, 2 blink, 3 fast blink) and keep it awake. 0 = every button.
+
+        Returns False when there is no hub link to send it over.
+        """
+        return bool(self.link and self.link.send_light(button, light, ms, awake_s))
 
     def is_battery_low(self, status: ButtonStatus) -> bool:
         return 0 < status.battery_mv < self.config.low_battery_mv
@@ -112,6 +127,10 @@ class Hub:
         if theme is None:
             return None
         clip = self.picker.pick(theme, button)
+        if clip is None:
+            borrow = self.config.button(button).get("clips_from")
+            if borrow:
+                clip = self.picker.pick(theme, int(borrow))
         played = await self._play(clip, force=force)
         return clip if played else None
 
@@ -166,6 +185,7 @@ class Hub:
                 "battery_mv": status.battery_mv or None,
                 "battery_low": self.is_battery_low(status),
                 "last_press": status.last_press,
+                "last_seen": status.last_seen,
                 "presses": status.presses,
             })
         return {
@@ -174,6 +194,8 @@ class Hub:
             "buttons": buttons,
             "mode": {"id": self.mode.id, "name": self.mode.name},
             "quiet_now": self.is_quiet(),
+            "link": self.link.status() if self.link else None,
+            "speaker": self.player.status() if hasattr(self.player, "status") else None,
             "settings": {
                 "volume": self.state.volume,
                 "max_volume": self.config.max_volume,

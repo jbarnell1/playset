@@ -16,7 +16,7 @@ async def test_index_and_state(client):
     assert r.status == 200 and "Playset" in await r.text()
     state = await (await client.get("/api/state")).json()
     assert [t["id"] for t in state["themes"]] == ["pirate-ship", "spaceship"]
-    assert len(state["buttons"]) == 5
+    assert len(state["buttons"]) == 6
     assert state["settings"]["max_volume"] == 70
 
 
@@ -49,3 +49,23 @@ async def test_preview_and_simulated_press(client):
     assert (await r.json())["accepted"] is True
     assert client.hub.buttons[1].presses == 1
     assert (await client.post("/api/buttons/x/press")).status == 400
+
+
+async def test_clips_are_served_for_the_speaker_but_nothing_else(client):
+    r = await client.get("/clips/spaceship/button-2/shields.wav")
+    assert r.status == 200 and await r.read() == b"RIFF"
+    assert (await client.get("/clips/_silence.wav")).headers["Content-Type"] == "audio/wav"
+    assert (await client.get("/clips/spaceship/theme.json")).status == 404   # not audio
+    assert (await client.get("/clips/..%2f..%2fpyproject.toml")).status == 404
+    assert (await client.get("/clips/nope/button-1/x.wav")).status == 404
+
+
+async def test_light_endpoint_reports_no_link(client):
+    r = await client.post("/api/buttons/1/light", json={"light": 2, "awake": 20})
+    assert (await r.json()) == {"sent": False}
+    assert (await client.post("/api/buttons/1/light", json={"light": "bright"})).status == 400
+
+
+async def test_healthz(client):
+    data = await (await client.get("/healthz")).json()
+    assert data == {"ok": True, "hub": None, "speaker": None, "low_battery": []}

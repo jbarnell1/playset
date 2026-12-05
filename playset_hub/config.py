@@ -20,6 +20,9 @@ DEFAULT_BUTTONS = [
     {"id": 3, "name": "Green", "color": "#30a46c"},
     {"id": 4, "name": "Yellow", "color": "#f5d90a"},
     {"id": 5, "name": "White", "color": "#f2f2f2"},
+    # The arcade button wired to the hub itself. Themes made for five buttons have no
+    # folder for it, so it borrows another button's clips.
+    {"id": 6, "name": "Hub", "color": "#e93d82", "clips_from": 1},
 ]
 
 # One mpv process per clip. {volume} is 0-100, {path} the clip file.
@@ -27,17 +30,36 @@ DEFAULT_PLAYER_CMD = ["mpv", "--no-video", "--really-quiet", "--volume={volume}"
 
 PLAY_MODES = ("interrupt", "queue")
 
+ENV_OVERRIDES = {
+    "port": "PLAYSET_PORT",
+    "hub_host": "PLAYSET_HUB_HOST",
+    "cast_speaker": "PLAYSET_CAST_SPEAKER",
+    "cast_base_url": "PLAYSET_CAST_BASE_URL",
+    "cast_max_level": "PLAYSET_CAST_MAX_LEVEL",
+}
+
 
 @dataclass
 class Config:
     max_volume: int = 70
     buttons: list[dict] = field(default_factory=lambda: [dict(b) for b in DEFAULT_BUTTONS])
     player_cmd: list[str] = field(default_factory=lambda: list(DEFAULT_PLAYER_CMD))
-    low_battery_mv: int = 3500
+    low_battery_mv: int = 3700  # buttons stop answering at 3500
     dedupe_window_s: float = 2.0
     queue_limit: int = 3
     host: str = "0.0.0.0"
     port: int = 8080
+    # ESP32 hub on the network (address or name). Empty = no Wi-Fi link to a hub.
+    hub_host: str = ""
+    hub_port: int = 8377
+    # Google Cast speaker to play on, by its name in the Google Home app. Empty = local player_cmd.
+    cast_speaker: str = ""
+    # Speaker volume when the app's volume is 100, 0.0-1.0. A second ceiling under max_volume.
+    cast_max_level: float = 0.25
+    # How the speaker reaches this app, e.g. "http://192.0.2.10:8080". Empty = work it out.
+    cast_base_url: str = ""
+    # Keep the speaker ready for this long after the last sound, so presses start fast.
+    cast_warm_minutes: float = 10.0
 
     @classmethod
     def load(cls, path: Path | None) -> "Config":
@@ -47,6 +69,10 @@ class Config:
             for key, value in data.items():
                 if hasattr(cfg, key):
                     setattr(cfg, key, value)
+        # Machine-specific settings can also come from the environment (a container's .env).
+        for key, env in ENV_OVERRIDES.items():
+            if os.environ.get(env):
+                setattr(cfg, key, type(getattr(cfg, key))(os.environ[env]))
         cfg.max_volume = max(0, min(100, int(cfg.max_volume)))
         return cfg
 

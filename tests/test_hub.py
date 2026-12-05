@@ -121,3 +121,52 @@ async def test_state_survives_restart(tmp_path, themes_dir):
     hub.update_settings({"volume": 35, "play_mode": "queue"})
     again = new_hub()
     assert (again.state.active_theme, again.state.volume, again.state.play_mode) == ("spaceship", 35, "queue")
+
+
+async def test_checkin_updates_battery_without_playing(make_hub):
+    from playset_hub.events import EVENT_CHECKIN
+
+    hub = make_hub()
+    assert await hub.handle_event(ButtonEvent(2, 9, event=EVENT_CHECKIN, battery_mv=3600))
+    assert hub.player.played == []
+    snap = {b["id"]: b for b in hub.snapshot()["buttons"]}
+    assert snap[2]["battery_mv"] == 3600 and snap[2]["battery_low"]
+    assert snap[2]["presses"] == 0 and snap[2]["last_press"] is None and snap[2]["last_seen"]
+
+
+async def test_hub_button_borrows_clips(make_hub):
+    hub = make_hub()
+    await hub.set_theme("spaceship")
+    hub.player.played.clear()
+    assert await hub.handle_event(ButtonEvent(6, 1))  # no button-6 folder: plays button 1's
+    assert hub.player.played[-1][0].parent.name == "button-1"
+
+
+async def test_set_light_needs_a_link(make_hub):
+    hub = make_hub()
+    assert hub.set_light(1, 2, awake_s=30) is False
+
+    class Link:
+        sent = []
+
+        def send_light(self, *args):
+            self.sent.append(args)
+            return True
+
+        def status(self):
+            return {"connected": True}
+
+    hub.link = Link()
+    assert hub.set_light(1, 2, awake_s=30) is True
+    assert hub.link.sent == [(1, 2, 0, 30)]
+    assert hub.snapshot()["link"] == {"connected": True}
+
+
+def test_environment_overrides_config(monkeypatch, tmp_path):
+    from playset_hub.config import Config
+
+    monkeypatch.setenv("PLAYSET_PORT", "8123")
+    monkeypatch.setenv("PLAYSET_HUB_HOST", "playset.local")
+    monkeypatch.setenv("PLAYSET_CAST_MAX_LEVEL", "0.4")
+    cfg = Config.load(tmp_path / "missing.json")
+    assert (cfg.port, cfg.hub_host, cfg.cast_max_level) == (8123, "playset.local", 0.4)

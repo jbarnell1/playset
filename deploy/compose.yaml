@@ -1,0 +1,23 @@
+# Playset app. One folder holds everything:
+#   compose.yaml  .env  data/ (settings, press log, optional config.json)  themes/ (sound clips)
+#
+#   cp env.example .env        # speaker name, port
+#   mkdir -p data themes && sudo chown 1000 data
+#   docker compose up -d
+#
+# Host networking on purpose: the app finds the hub ("playset.local") and the Cast speaker by
+# multicast, and the speaker fetches each clip from the app over the home network. Phones on
+# the home Wi-Fi open http://<this machine>:${PLAYSET_PORT}.
+name: playset
+
+services:
+  playset:
+    image: ghcr.io/jbarnell1/playset:${PLAYSET_VERSION:-latest}
+    network_mode: host
+    env_file: .env
+    environment:
+      TZ: ${TZ:-America/Chicago}   # quiet hours use local time
+    volumes:
+      - ./data:/data
+      - ./themes:/themes:ro
+    restart: unless-stopped

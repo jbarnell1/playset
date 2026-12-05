@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import itertools
+import logging
 import wave
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from aiohttp import web
 
 from .events import ButtonEvent
 from .hub import Hub
+
+log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 HUB_KEY = web.AppKey("hub", Hub)
@@ -35,6 +38,7 @@ def create_app(hub: Hub) -> web.Application:
         web.post("/api/voyage/start", start_voyage),
         web.post("/api/voyage/stop", stop_voyage),
         web.post("/api/buttons/{id}/light", set_light),
+        web.get("/live.wav", live_stream),
         web.get("/clips/_silence.wav", silence),
         web.get("/clips/{path:.+}", clip),
     ])
@@ -160,6 +164,36 @@ async def clip(request: web.Request) -> web.FileResponse:
     if root not in path.parents or path.suffix.lower() not in AUDIO_EXTS or not path.is_file():
         raise web.HTTPNotFound()
     return web.FileResponse(path)
+
+
+async def live_stream(request: web.Request) -> web.StreamResponse:
+    """The live mix, for the Cast speaker: an endless WAV, sent at the speed it plays."""
+    import asyncio
+
+    mixer = getattr(request.app[HUB_KEY].player, "mixer", None)
+    if mixer is None:
+        raise web.HTTPNotFound()
+    resp = web.StreamResponse(headers={"Content-Type": "audio/wav", "Cache-Control": "no-store"})
+    await resp.prepare(request)
+    from .mixer import RATE
+
+    loop = asyncio.get_running_loop()
+    mine = mixer.listener = object()  # a newer listener takes over from an older one
+    log.info("live stream opened by %s at %d Hz", request.remote, mixer.rate)
+    try:
+        await resp.write(mixer.wav_header())
+        start, sent = loop.time(), 0
+        while mixer.listener is mine:
+            due = int((loop.time() - start) * RATE) - sent
+            if due >= RATE // 100:
+                due = min(due, RATE // 2)
+                await resp.write(mixer.render(due))
+                sent += due
+            await asyncio.sleep(0.005)
+    except (ConnectionError, asyncio.CancelledError):
+        pass
+    log.info("live stream closed")
+    return resp
 
 
 def _silence_wav(seconds: float = 0.25, rate: int = 16000) -> bytes:

@@ -72,14 +72,18 @@ class Hub:
     def is_quiet(self) -> bool:
         return self.state.quiet_hours.active_at(self._now().time())
 
-    async def _play(self, path: Path | None, *, interrupt: bool | None = None, force: bool = False) -> bool:
+    async def _play(self, path: Path | None, *, interrupt: bool | None = None, force: bool = False,
+                    channel: str = "main") -> bool:
         if path is None:
             return False
         if self.is_quiet() and not force:
             return False
         if interrupt is None:
             interrupt = self.state.play_mode == "interrupt"
-        await self.player.play(path, self.effective_volume, interrupt)
+        if getattr(self.player, "layers", False):
+            await self.player.play(path, self.effective_volume, interrupt, channel=channel)
+        else:
+            await self.player.play(path, self.effective_volume, interrupt)
         return True
 
     # ── Events ───────────────────────────────────────────────────────
@@ -222,7 +226,8 @@ class Hub:
             borrow = self.config.button(button).get("clips_from")
             if borrow:
                 clip = self.picker.pick(theme, int(borrow))
-        played = await self._play(clip, force=force)
+        # With live mixing each button has its own channel, so buttons sound together.
+        played = await self._play(clip, force=force, channel=f"button-{button}")
         return clip if played else None
 
     async def startup(self) -> None:

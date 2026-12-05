@@ -62,6 +62,11 @@ class Config:
     cast_base_url: str = ""
     # Keep the speaker ready for this long after the last sound, so presses start fast.
     cast_warm_minutes: float = 10.0
+    # Mix every sound live into one stream (music under voices, sounds that overlap). False =
+    # send clips one at a time. The stream is 48 kHz times cast_stream_upsample: the speaker
+    # buffers a fixed number of bytes, so 2 plays about 0.75 s behind and 4 about 0.5 s.
+    cast_stream: bool = True
+    cast_stream_upsample: int = 2
 
     @classmethod
     def load(cls, path: Path | None) -> "Config":

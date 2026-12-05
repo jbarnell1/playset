@@ -17,8 +17,15 @@ log = logging.getLogger(__name__)
 
 
 class Player:
-    async def play(self, path: Path, volume: int, interrupt: bool) -> None:
+    # True for a player that mixes sounds live: it takes `channel`, `gain`, `loop` and `layer`
+    # in play() and has stop_channel(). Others play one clip at a time and ignore them.
+    layers = False
+
+    async def play(self, path: Path, volume: int, interrupt: bool, **mix) -> None:
         raise NotImplementedError
+
+    async def stop_channel(self, channel: str, fade_s: float = 0.5) -> None:
+        pass
 
     async def stop(self) -> None:
         raise NotImplementedError
@@ -37,7 +44,7 @@ class SubprocessPlayer(Player):
     def _cmd(self, path: Path, volume: int) -> list[str]:
         return [part.format(path=str(path), volume=volume) for part in self.cmd_template]
 
-    async def play(self, path: Path, volume: int, interrupt: bool) -> None:
+    async def play(self, path: Path, volume: int, interrupt: bool, **mix) -> None:
         if interrupt:
             self._pending.clear()
             await self._kill_current()
@@ -94,11 +101,18 @@ class SubprocessPlayer(Player):
 class RecordingPlayer(Player):
     """Records what would have played. Used by tests and `--no-audio`."""
 
-    def __init__(self):
+    def __init__(self, layers: bool = False):
+        self.layers = layers
         self.played: list[tuple[Path, int, bool]] = []
+        self.mixed: list[tuple[str, dict]] = []   # (clip name, channel/gain/loop/layer) when layering
+        self.stopped_channels: list[str] = []
         self.stops = 0
 
-    async def play(self, path: Path, volume: int, interrupt: bool) -> None:
+    async def stop_channel(self, channel: str, fade_s: float = 0.5) -> None:
+        self.stopped_channels.append(channel)
+
+    async def play(self, path: Path, volume: int, interrupt: bool, **mix) -> None:
+        self.mixed.append((Path(path).name, mix))
         log.info("play %s at volume %d (%s)", path, volume, "interrupt" if interrupt else "queue")
         self.played.append((path, volume, interrupt))
 

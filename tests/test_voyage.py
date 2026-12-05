@@ -177,3 +177,26 @@ async def test_voyage_api(make_hub, themes_dir, tmp_path, aiohttp_client):
     assert (await client.post("/api/voyage/start", json={"theme": "nope"})).status == 400
     r = await client.post("/api/voyage/stop", json={})
     assert (await r.json())["voyage"]["running"] is None
+
+
+async def test_voyage_layers_music_and_effects_when_the_player_can_mix(make_hub, themes_dir, tmp_path):
+    from playset_hub.player import RecordingPlayer
+
+    hub = voyage_hub(make_hub, themes_dir, tmp_path)
+    path = themes_dir / "spaceship" / "voyage" / "voyage.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for cid in ("music-1", "ambience", "fx-win", "fx-launch", "follow-sfx"):
+        data["clips"][cid] = {"file": cid + ".mp3", "dur": 1.0}
+    data.update(music=["music-1"], ambience=["ambience"], sfx={"win": ["fx-win"], "launch": ["fx-launch"]})
+    next(e for e in data["encounters"] if e["id"] == "follow")["sfx"] = ["follow-sfx"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    hub.player = RecordingPlayer(layers=True)
+    assert await hub.start_voyage("spaceship", "long")
+    await run_voyage(hub, [1, 2, 6])
+    mixed = dict(hub.player.mixed)
+    assert mixed["music-1.mp3"]["loop"] and mixed["music-1.mp3"]["channel"] == "music"
+    assert mixed["ambience.mp3"]["channel"] == "ambience"
+    assert mixed["say-launch.mp3"]["channel"] == "voice" and not mixed["say-launch.mp3"]["layer"]
+    assert mixed["fx-win.mp3"]["channel"] == "sfx" and mixed["fx-win.mp3"]["layer"]
+    assert "fx-launch.mp3" in mixed and "follow-sfx.mp3" in mixed and mixed["sfx-1.mp3"]["channel"] == "sfx"
+    assert hub.player.stopped_channels[-2:] == ["music", "ambience"]

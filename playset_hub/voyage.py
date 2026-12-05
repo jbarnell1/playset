@@ -15,7 +15,11 @@ tools/build_voyage.py) and the clips it names:
 Every list of clip ids is a set of variations; one is picked at random. Nobody can lose: a slow
 crew gets a nudge, then help, and the only cost is a "wobbly" ending.
 
-The speaker is slow to start a clip (about a second), so lights are the cue to act and sounds
+Optional, for a player that mixes sounds live (see mixer.py): "music" and "ambience" (clip ids,
+looped under the whole voyage), "sfx" {"win", "treasure", "visitor", "launch", "arrive"}, and
+per encounter "sfx" (played under its intro) and "loop" (played on each hit).
+
+The speaker plays a little behind (up to a second), so lights are the cue to act and sounds
 are the reward. Buttons only stay awake while the hub keeps telling them to, so the voyage
 re-sends every light on a timer.
 """
@@ -48,6 +52,7 @@ SAY_KEYS = (
     "watch", "your_turn", "again", "hello", "treasure", "ending_great", "ending_good",
     "ending_wobbly", "cancel",
 )
+GAIN = {"voice": 1.0, "sfx": 0.75, "music": 0.4, "ambience": 0.3}
 AWAKE_S = 120
 KEEPALIVE_S = 45
 
@@ -68,6 +73,9 @@ class VoyageContent:
         self.encounters = [e for e in data.get("encounters") or [] if e.get("kind") in KINDS]
         self.visitors = data.get("visitors") or []
         self.treasures = data.get("treasures") or []
+        self.music = data.get("music") or []
+        self.ambience = data.get("ambience") or []
+        self.sfx = data.get("sfx") or {}
         self._clips = data.get("clips") or {}
 
     @staticmethod
@@ -132,20 +140,51 @@ class Voyage:
         self._last[key] = choice = self.rng.choice(fresh)
         return choice
 
-    async def play(self, ids, wait: bool = True) -> None:
+    @property
+    def layers(self) -> bool:
+        return bool(getattr(self.hub.player, "layers", False))
+
+    async def play(self, ids, wait: bool = True, channel: str = "voice", loop: bool = False,
+                   wait_cap: float | None = None) -> None:
         """Play one of `ids` (a clip id or a list of variations). With `wait`, return when it has finished."""
         clip = self.content.clip(self._pick(ids))
         if clip is None:
             return
-        await self.hub.player.play(clip.path, self.hub.effective_volume, True)
+        if self.layers:
+            # Voices take turns; effects pile up on top of each other and the music.
+            await self.hub.player.play(clip.path, self.hub.effective_volume, True, channel=channel,
+                                       gain=GAIN.get(channel, 1.0), loop=loop, layer=channel == "sfx")
+            gap = 0.25
+        else:
+            await self.hub.player.play(clip.path, self.hub.effective_volume, True)
+            gap = self.lag_s
         if wait:
-            await self.sleep(clip.dur + self.lag_s)
+            await self.sleep((clip.dur if wait_cap is None else min(clip.dur, wait_cap)) + gap)
 
     async def say(self, key: str, wait: bool = True) -> None:
         await self.play(self.content.say.get(key), wait)
 
+    async def fx(self, ids, wait: bool = False, lead: float = 0.0) -> None:
+        """An effect on top of everything else. Only with live mixing: otherwise it would cut the voice off.
+        `lead` lets it sound alone for that long before the caller carries on."""
+        if not self.layers:
+            return
+        await self.play(ids, wait, channel="sfx")
+        if lead and not wait and self.content.clip(self._pick(ids)):
+            await self.sleep(lead)
+
     async def station_sound(self, button: int, wait: bool = False) -> None:
-        await self.play((self.content.stations.get(button) or {}).get("sfx"), wait)
+        await self.play((self.content.stations.get(button) or {}).get("sfx"), wait, channel="sfx")
+
+    async def background(self, on: bool) -> None:
+        if not self.layers:
+            return
+        if on:
+            await self.play(self.content.ambience, wait=False, channel="ambience", loop=True)
+            await self.play(self.content.music, wait=False, channel="music", loop=True)
+        else:
+            await self.hub.player.stop_channel("music", 2.0)
+            await self.hub.player.stop_channel("ambience", 2.0)
 
     async def sleep(self, seconds: float) -> None:
         await asyncio.sleep(max(0.0, seconds) * self.speed)
@@ -199,8 +238,10 @@ class Voyage:
     async def run(self) -> None:
         keeper = asyncio.create_task(self.keep_awake())
         try:
+            await self.background(True)
             await self.rollcall()
             await self.say("launch")
+            await self.fx(self.content.sfx.get("launch"), wait=True)
             plan = self.plan()
             self.steps = len(plan)
             visitor_slots = set(self.rng.sample(range(1, len(plan)), k=min(len(plan) - 1, self.rng.choice((1, 2))))) \
@@ -224,6 +265,10 @@ class Voyage:
             self.finished = True
         finally:
             keeper.cancel()
+            try:
+                await asyncio.shield(self.background(False))
+            except asyncio.CancelledError:
+                pass
             self.lights.clear()
             self.hub.set_light(0, OFF, 0, 0)
 
@@ -288,6 +333,7 @@ class Voyage:
 
     async def visitor(self, visitor: dict) -> None:
         self.now_playing = str(visitor.get("name") or "A visitor")
+        await self.fx(self.content.sfx.get("visitor"), lead=0.8)
         await self.play(visitor.get("clip"))
         self.flush()
         self.light_all(BLINK)
@@ -298,12 +344,14 @@ class Voyage:
             await self.station_sound(button, wait=True)
 
     async def encounter(self, enc: dict) -> dict | None:
+        await self.fx(enc.get("sfx"), lead=1.5)
         await self.play(enc.get("intro"))
         before = self.wobbles
         follow_up = await getattr(self, "play_" + enc["kind"])(enc)
         self.light_all(OFF)
         if self.wobbles == before:
             self.stars += 1
+        await self.fx(self.content.sfx.get("win"), lead=0.6)
         await self.play(enc.get("win"))
         if self.wobbles == before and self.rng.random() < 0.5:
             await self.say("praise")
@@ -317,9 +365,11 @@ class Voyage:
         if pool:
             self.treasure = self.rng.choice(pool)
             await self.say("treasure")
+            await self.fx(self.content.sfx.get("treasure"), lead=1.5)
             await self.play(self.treasure.get("clip"))
             self.hub.voyage_log.add(self.theme.id, str(self.treasure.get("id")))
         self.light_all(FAST)
+        await self.fx(self.content.sfx.get("arrive"), lead=2.0)
         await self.say("ending_great" if self.wobbles == 0 else "ending_good" if self.wobbles <= 2 else "ending_wobbly")
         self.light_all(OFF)
 
@@ -370,7 +420,8 @@ class Voyage:
                 return
             count += 1
             if count % 3 == 1:
-                await self.play(enc.get("loop") or (self.content.stations.get(button) or {}).get("sfx"), wait=False)
+                await self.play(enc.get("loop") or (self.content.stations.get(button) or {}).get("sfx"), wait=False,
+                                channel="sfx")
 
     async def play_chase(self, enc: dict) -> None:
         """The light hops from button to button: catch it."""
@@ -388,7 +439,8 @@ class Voyage:
             if hit is not None:
                 caught += 1
                 self.reacted(loop.time() - start)
-                await self.play(enc.get("loop") or (self.content.stations.get(button) or {}).get("sfx"), wait=True)
+                await self.play(enc.get("loop") or (self.content.stations.get(button) or {}).get("sfx"), wait=True,
+                                channel="sfx", wait_cap=1.0)
             else:
                 await self.sleep(0.4)
         if caught < need:

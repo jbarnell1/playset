@@ -70,3 +70,17 @@ Start one from the Voyage tab (pick the theme and length), or hold the hub's own
 3 seconds for a surprise theme. The same hold stops a voyage that is running. A theme can run
 voyages once it has `voyage/voyage.json`; the format is described at the top of
 `playset_hub/voyage.py`.
+
+The scripts live in `tools/voyages/` (one file per theme: the words, and a description of every
+sound effect and the music). `tools/build_voyage.py` turns a script into clips with ElevenLabs
+and writes the theme folder; the audio itself is not in this repository.
+
+## Live mixing
+
+On a Cast speaker the app plays one continuous stream (`/live.wav`) and mixes every sound into
+it: music and background loops underneath, voices and effects on top, the music dipping while
+someone talks, buttons sounding together. A Cast speaker buffers a fixed number of bytes, so the
+stream is sent at 96 kHz to keep it about 0.75 s behind (`cast_stream_upsample`: 4 gives about
+0.5 s). The stream opens with the first sound and closes after `cast_warm_minutes` of silence.
+`"cast_stream": false` in `config.json` goes back to one clip at a time. Clips other than WAV
+are decoded with ffmpeg, which the image includes.

@@ -4,6 +4,10 @@ The speaker fetches each clip over HTTP from this app (`/clips/...`, see web.py)
 app must be reachable from the speaker's network. The speaker is found by its name, so a
 changed address doesn't matter, and it is looked for again with backoff whenever it goes
 away. Only the named speaker is ever connected to.
+
+With a mixer (see mixer.py) the speaker plays one continuous stream, `/live.wav`, and every
+sound is layered into it. The stream is started by the first sound and stopped after
+`warm_minutes` of silence, so the speaker is free again when nobody is playing.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .mixer import Mixer, SoundCache
 from .net import lan_ip, shared_zeroconf
 from .player import Player
 
@@ -23,12 +28,14 @@ MEDIA_RECEIVER_APP = "CC1AD845"  # Google's default media receiver
 MIME = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus": "audio/ogg",
         ".flac": "audio/flac", ".m4a": "audio/mp4"}
 SILENCE_PATH = "/clips/_silence.wav"
+STREAM_PATH = "/live.wav"
 BACKOFF_S = (2, 5, 10, 30, 60)
 
 
 class CastPlayer(Player):
     def __init__(self, speaker: str, themes_root: Path, port: int, *, max_level: float = 0.25,
-                 base_url: str = "", warm_minutes: float = 10.0, discover_timeout: float = 8.0):
+                 base_url: str = "", warm_minutes: float = 10.0, discover_timeout: float = 8.0,
+                 mixer: Mixer | None = None):
         self.speaker = speaker
         self.themes_root = Path(themes_root).resolve()
         self.port = port
@@ -36,6 +43,10 @@ class CastPlayer(Player):
         self.base_url = base_url.rstrip("/")
         self.warm_s = warm_minutes * 60
         self.discover_timeout = discover_timeout
+        self.mixer = mixer
+        self.layers = mixer is not None
+        self.cache = SoundCache()
+        self._stream_asked = 0.0
         self._cast = None
         self._browser = None
         self._level: float | None = None
@@ -51,10 +62,21 @@ class CastPlayer(Player):
         return bool(cast and cast.socket_client.is_connected)
 
     def status(self) -> dict:
-        return {"name": self.speaker, "connected": self.connected(), "error": None if self.connected() else self.error}
+        return {"name": self.speaker, "connected": self.connected(), "error": None if self.connected() else self.error,
+                "stream": self.mixer.attached if self.mixer is not None else None}
 
     # ── Player interface ─────────────────────────────────────────────
-    async def play(self, path: Path, volume: int, interrupt: bool) -> None:
+    async def play(self, path: Path, volume: int, interrupt: bool, *, channel: str = "main", gain: float = 1.0,
+                   loop: bool = False, layer: bool | None = None) -> None:
+        if self.mixer is not None:
+            try:
+                data = await self.cache.get(Path(path), loop)
+            except Exception as exc:  # noqa: BLE001 - a bad clip must not stop the game
+                log.warning("could not read clip %s: %s", path, exc)
+                return
+            self.mixer.play(data, channel, gain, loop, layer=(not interrupt) if layer is None else layer)
+            await self._ensure_stream(volume)
+            return
         try:
             rel = Path(path).resolve().relative_to(self.themes_root).as_posix()
         except ValueError:
@@ -64,7 +86,22 @@ class CastPlayer(Player):
         await self._run(self._play_blocking, f"/clips/{rel}", mime, volume, not interrupt)
 
     async def stop(self) -> None:
+        if self.mixer is not None:
+            self.mixer.stop()  # the stream itself stays up, ready for the next sound
+            return
         await self._run(self._stop_blocking)
+
+    async def stop_channel(self, channel: str, fade_s: float = 0.5) -> None:
+        if self.mixer is not None:
+            self.mixer.stop(channel, fade_s)
+
+    async def _ensure_stream(self, volume: int) -> None:
+        now = time.monotonic()
+        if not self.mixer.attached and now - self._stream_asked > 4:
+            self._stream_asked = now
+            await self._run(self._play_blocking, f"{STREAM_PATH}?t={int(time.time())}", "audio/wav", volume, False, "LIVE")
+        elif round(max(0, min(100, volume)) / 100 * self.max_level, 3) != self._level:
+            await self._run(self._level_blocking, volume)
 
     async def run(self) -> None:
         """Keeps the speaker connected, and warm for a while after each sound."""
@@ -77,6 +114,10 @@ class CastPlayer(Player):
                     attempt += 1
                     continue
                 attempt = 0
+            elif self.mixer is not None:
+                if self.mixer.attached and time.monotonic() - self.mixer.last_sound > self.warm_s:
+                    log.info("no sound for a while: closing the stream to the speaker")
+                    await self._run(self._stop_blocking)
             elif self._last_play and time.monotonic() - self._last_play < self.warm_s \
                     and time.monotonic() - self._last_touch > 240:
                 await self._run(self._warm_blocking)
@@ -129,13 +170,20 @@ class CastPlayer(Player):
             self._cast.set_volume(level)
             self._level = level
 
-    def _play_blocking(self, path: str, mime: str, volume: int, enqueue: bool) -> None:
+    def _level_blocking(self, volume: int) -> None:
+        try:
+            if self.connected():
+                self._set_level(volume)
+        except Exception as exc:  # noqa: BLE001
+            log.debug("cast volume failed: %s", exc)
+
+    def _play_blocking(self, path: str, mime: str, volume: int, enqueue: bool, stream_type: str = "BUFFERED") -> None:
         if not self.connected():
             log.warning("cast speaker not connected; dropped %s", path)
             return
         try:
             self._set_level(volume)
-            self._cast.media_controller.play_media(self._url(path), mime, enqueue=enqueue)
+            self._cast.media_controller.play_media(self._url(path), mime, enqueue=enqueue, stream_type=stream_type)
             self._last_play = self._last_touch = time.monotonic()
         except Exception as exc:  # noqa: BLE001 - a dead speaker must not take the app down
             self.error = f"play failed: {exc}"

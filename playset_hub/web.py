@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import itertools
+import logging
 import wave
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from aiohttp import web
 
 from .events import ButtonEvent
 from .hub import Hub
+
+log = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 HUB_KEY = web.AppKey("hub", Hub)
@@ -32,7 +35,10 @@ def create_app(hub: Hub) -> web.Application:
         web.post("/api/buttons/{id}/preview", preview_button),
         web.post("/api/buttons/{id}/press", simulate_press),
         web.post("/api/stop", stop_audio),
+        web.post("/api/voyage/start", start_voyage),
+        web.post("/api/voyage/stop", stop_voyage),
         web.post("/api/buttons/{id}/light", set_light),
+        web.get("/live.wav", live_stream),
         web.get("/clips/_silence.wav", silence),
         web.get("/clips/{path:.+}", clip),
     ])
@@ -118,6 +124,26 @@ async def stop_audio(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+async def start_voyage(request: web.Request) -> web.Response:
+    """{"theme": "spaceship" (omit for a random one), "length": "short" | "normal" | "long"}"""
+    hub = request.app[HUB_KEY]
+    data = await _json_body(request)
+    theme = data.get("theme") or None
+    if theme is not None and theme not in hub.voyage_themes():
+        raise web.HTTPBadRequest(text="no voyage for that theme")
+    if hub.voyage:
+        await hub.stop_voyage()
+    if not await hub.start_voyage(data.get("theme") or None, data.get("length"), force=True):
+        raise web.HTTPBadRequest(text="no voyage for that theme")
+    return web.json_response(hub.snapshot())
+
+
+async def stop_voyage(request: web.Request) -> web.Response:
+    hub = request.app[HUB_KEY]
+    await hub.stop_voyage()
+    return web.json_response(hub.snapshot())
+
+
 async def set_light(request: web.Request) -> web.Response:
     """Light a button and keep it awake: {"light": 0-3, "ms": 0, "awake": 30}. Button 0 = all."""
     hub = request.app[HUB_KEY]
@@ -138,6 +164,36 @@ async def clip(request: web.Request) -> web.FileResponse:
     if root not in path.parents or path.suffix.lower() not in AUDIO_EXTS or not path.is_file():
         raise web.HTTPNotFound()
     return web.FileResponse(path)
+
+
+async def live_stream(request: web.Request) -> web.StreamResponse:
+    """The live mix, for the Cast speaker: an endless WAV, sent at the speed it plays."""
+    import asyncio
+
+    mixer = getattr(request.app[HUB_KEY].player, "mixer", None)
+    if mixer is None:
+        raise web.HTTPNotFound()
+    resp = web.StreamResponse(headers={"Content-Type": "audio/wav", "Cache-Control": "no-store"})
+    await resp.prepare(request)
+    from .mixer import RATE
+
+    loop = asyncio.get_running_loop()
+    mine = mixer.listener = object()  # a newer listener takes over from an older one
+    log.info("live stream opened by %s at %d Hz", request.remote, mixer.rate)
+    try:
+        await resp.write(mixer.wav_header())
+        start, sent = loop.time(), 0
+        while mixer.listener is mine:
+            due = int((loop.time() - start) * RATE) - sent
+            if due >= RATE // 100:
+                due = min(due, RATE // 2)
+                await resp.write(mixer.render(due))
+                sent += due
+            await asyncio.sleep(0.005)
+    except (ConnectionError, asyncio.CancelledError):
+        pass
+    log.info("live stream closed")
+    return resp
 
 
 def _silence_wav(seconds: float = 0.25, rate: int = 16000) -> bytes:

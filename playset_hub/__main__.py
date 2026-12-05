@@ -48,12 +48,16 @@ async def main_async(args: argparse.Namespace) -> None:
     elif cast_speaker:
         from .cast import CastPlayer
 
+        from .mixer import Mixer
+
         player = CastPlayer(cast_speaker, args.themes, port, max_level=config.cast_max_level,
-                            base_url=config.cast_base_url, warm_minutes=config.cast_warm_minutes)
+                            base_url=config.cast_base_url, warm_minutes=config.cast_warm_minutes,
+                            mixer=Mixer(config.cast_stream_upsample) if config.cast_stream else None)
         tasks.append(asyncio.create_task(player.run()))
     else:
         player = SubprocessPlayer(config.player_cmd, config.queue_limit)
-    hub = Hub(config, library, player, state_path=args.data / "state.json", press_log_path=args.data / "presses.csv")
+    hub = Hub(config, library, player, state_path=args.data / "state.json", press_log_path=args.data / "presses.csv",
+              voyage_log_path=args.data / "voyages.json")
     log.info("themes: %s (active: %s)", ", ".join(library.themes) or "none", hub.state.active_theme)
 
     runner = web.AppRunner(create_app(hub))

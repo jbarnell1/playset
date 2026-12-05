@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import logging
+import random
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
 from .config import PLAY_MODES, Config, QuietHours, State
-from .events import EVENT_CHECKIN, EVENT_PRESS, ButtonEvent, Deduper
+from .events import EVENT_CHECKIN, EVENT_LONG, EVENT_PRESS, ButtonEvent, Deduper
 from .modes import FreePlayMode, Mode
 from .player import Player
 from .themes import ClipPicker, ThemeLibrary
+from .voyage import LENGTHS, Voyage, VoyageContent, VoyageLog, VoyageMode
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +40,8 @@ class Hub:
         state_path: Path,
         press_log_path: Path | None = None,
         picker: ClipPicker | None = None,
+        voyage_log_path: Path | None = None,
+        voyage_speed: float = 1.0,
         clock=time.monotonic,
         now=datetime.now,
     ):
@@ -51,6 +56,10 @@ class Hub:
         self.state = State.load(self.state_path)
         self.mode: Mode = FreePlayMode()
         self.link = None  # sources.HubLink when the hub is reached over Wi-Fi
+        self.voyage_log = VoyageLog(voyage_log_path)
+        self.voyage_speed = voyage_speed
+        self.last_voyage: dict | None = None
+        self._mode_lock = asyncio.Lock()
         self.buttons = {int(b["id"]): ButtonStatus(int(b["id"])) for b in config.buttons}
         if self.library.get(self.state.active_theme) is None:
             self.state.active_theme = next(iter(self.library.themes), None)
@@ -63,14 +72,18 @@ class Hub:
     def is_quiet(self) -> bool:
         return self.state.quiet_hours.active_at(self._now().time())
 
-    async def _play(self, path: Path | None, *, interrupt: bool | None = None, force: bool = False) -> bool:
+    async def _play(self, path: Path | None, *, interrupt: bool | None = None, force: bool = False,
+                    channel: str = "main") -> bool:
         if path is None:
             return False
         if self.is_quiet() and not force:
             return False
         if interrupt is None:
             interrupt = self.state.play_mode == "interrupt"
-        await self.player.play(path, self.effective_volume, interrupt)
+        if getattr(self.player, "layers", False):
+            await self.player.play(path, self.effective_volume, interrupt, channel=channel)
+        else:
+            await self.player.play(path, self.effective_volume, interrupt)
         return True
 
     # ── Events ───────────────────────────────────────────────────────
@@ -88,6 +101,13 @@ class Hub:
             log.warning("button %d battery low: %d mV", event.button, status.battery_mv)
         if event.event == EVENT_CHECKIN:
             log.info("button %d checked in: %d mV", event.button, event.battery_mv)
+            return True
+        if event.event == EVENT_LONG:
+            # Holding the hub's button starts a voyage in a random theme, or stops the one running.
+            if self.voyage:
+                await self.stop_voyage()
+            else:
+                await self.start_voyage()
             return True
         if event.event != EVENT_PRESS:
             return True
@@ -121,6 +141,81 @@ class Hub:
                 event.button, event.seq, event.event, event.battery_mv, event.rssi,
             ])
 
+    # ── Voyages ──────────────────────────────────────────────────────
+    @property
+    def voyage(self) -> Voyage | None:
+        return self.mode.voyage if isinstance(self.mode, VoyageMode) else None
+
+    def voyage_themes(self) -> list[str]:
+        return [t.id for t in self.library.themes.values() if VoyageContent.file_for(t).is_file()]
+
+    async def start_voyage(self, theme_id: str | None = None, length: str | None = None,
+                           *, force: bool = False) -> bool:
+        """Start a voyage. No theme = a random one that has a voyage. `force` = the parent asked from
+        the phone, so quiet hours don't apply. Returns False if nothing could start."""
+        if self.is_quiet() and not force:
+            return False
+        choices = self.voyage_themes()
+        if theme_id is None and choices:
+            theme_id = random.choice(choices)
+        theme = self.library.get(theme_id)
+        content = VoyageContent.load(theme) if theme else None
+        if content is None:
+            return False
+        if length in LENGTHS:
+            self.state.voyage_length = length
+            self.state.save(self.state_path)
+        voyage = Voyage(self, theme, content, self.state.voyage_length, speed=self.voyage_speed,
+                        lag_s=self.config.voyage_audio_lag_s)
+        await self._set_mode(VoyageMode(voyage))
+        log.info("voyage started: %s (%s)", theme.id, voyage.length)
+        return True
+
+    async def stop_voyage(self) -> bool:
+        voyage = self.voyage
+        if voyage is None:
+            return False
+        await self._set_mode(FreePlayMode())
+        await voyage.say("cancel", wait=False)
+        log.info("voyage stopped at step %d of %d", voyage.step, voyage.steps)
+        return True
+
+    async def voyage_over(self, mode: VoyageMode) -> None:
+        """Called by a voyage when it ends on its own."""
+        v = mode.voyage
+        if v.finished:
+            self.last_voyage = {"theme": v.theme.id, "stars": v.stars, "steps": v.steps, "treasure": v.treasure}
+        if self.mode is mode:
+            await self._set_mode(FreePlayMode())
+
+    async def _set_mode(self, mode: Mode) -> None:
+        async with self._mode_lock:
+            old, self.mode = self.mode, mode
+            await old.on_exit(self)
+            await mode.on_enter(self)
+
+    def _voyage_snapshot(self) -> dict:
+        themes = []
+        for theme in self.library.themes.values():
+            content = VoyageContent.load(theme)
+            if content is None:
+                continue
+            found = self.voyage_log.found(theme.id)
+            themes.append({
+                "id": theme.id,
+                "title": content.title,
+                "treasures": [{"id": t.get("id"), "name": t.get("name"), "icon": t.get("icon") or "⭐",
+                               "found": t.get("id") in found} for t in content.treasures],
+            })
+        return {
+            "themes": themes,
+            "running": self.voyage.status() if self.voyage else None,
+            "last": self.last_voyage,
+            "length": self.state.voyage_length,
+            "lengths": list(LENGTHS),
+            "count": self.voyage_log.data["voyages"],
+        }
+
     # ── Actions used by modes and the web UI ─────────────────────────
     async def play_button_clip(self, button: int, *, force: bool = False) -> Path | None:
         theme = self.library.get(self.state.active_theme)
@@ -131,7 +226,8 @@ class Hub:
             borrow = self.config.button(button).get("clips_from")
             if borrow:
                 clip = self.picker.pick(theme, int(borrow))
-        played = await self._play(clip, force=force)
+        # With live mixing each button has its own channel, so buttons sound together.
+        played = await self._play(clip, force=force, channel=f"button-{button}")
         return clip if played else None
 
     async def startup(self) -> None:
@@ -193,6 +289,7 @@ class Hub:
             "active_theme": self.state.active_theme,
             "buttons": buttons,
             "mode": {"id": self.mode.id, "name": self.mode.name},
+            "voyage": self._voyage_snapshot(),
             "quiet_now": self.is_quiet(),
             "link": self.link.status() if self.link else None,
             "speaker": self.player.status() if hasattr(self.player, "status") else None,

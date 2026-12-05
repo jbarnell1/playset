@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .net import lan_ip, shared_zeroconf
 from .player import Player
 
 log = logging.getLogger(__name__)
@@ -24,16 +24,6 @@ MIME = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".opus":
         ".flac": "audio/flac", ".m4a": "audio/mp4"}
 SILENCE_PATH = "/clips/_silence.wav"
 BACKOFF_S = (2, 5, 10, 30, 60)
-
-
-def lan_ip(toward: str) -> str:
-    """This machine's address on the network that reaches `toward`."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.connect((toward, 9))
-        return s.getsockname()[0]
-    finally:
-        s.close()
 
 
 class CastPlayer(Player):
@@ -108,7 +98,8 @@ class CastPlayer(Player):
         self._cast = None
         try:
             casts, browser = pychromecast.get_listed_chromecasts(
-                friendly_names=[self.speaker], discovery_timeout=self.discover_timeout)
+                friendly_names=[self.speaker], discovery_timeout=self.discover_timeout,
+                zeroconf_instance=shared_zeroconf())
         except Exception as exc:  # noqa: BLE001 - network trouble of any kind: try again later
             self.error = f"search failed: {exc}"
             return False

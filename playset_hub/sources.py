@@ -99,16 +99,13 @@ class HubLink:
         if not self.host.lower().rstrip(".").endswith(".local"):
             return self.host
         from zeroconf import AddressResolver, IPVersion
-        from zeroconf.asyncio import AsyncZeroconf
 
-        azc = AsyncZeroconf(ip_version=IPVersion.V4Only)
-        try:
-            resolver = AddressResolver(self.host.rstrip(".") + ".")
-            if not await resolver.async_request(azc.zeroconf, 3000):
-                raise OSError(f"{self.host} not found on the network")
-            return str(resolver.ip_addresses_by_version(IPVersion.V4Only)[0])
-        finally:
-            await azc.async_close()
+        from .net import shared_zeroconf
+
+        resolver = AddressResolver(self.host.rstrip(".") + ".")
+        if not await resolver.async_request(shared_zeroconf(), 3000):
+            raise OSError(f"{self.host} not found on the network")
+        return str(resolver.ip_addresses_by_version(IPVersion.V4Only)[0])
 
     def send_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
         return self._send({"t": "light", "b": int(button), "light": int(light), "ms": int(ms), "awake": int(awake_s)})

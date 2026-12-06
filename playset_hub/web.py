@@ -179,20 +179,25 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
 
     loop = asyncio.get_running_loop()
     mine = mixer.listener = object()  # a newer listener takes over from an older one
+    start = loop.time()
     log.info("live stream opened by %s at %d Hz, %d bits", request.remote, mixer.rate, mixer.bits)
     try:
         await resp.write(mixer.wav_header())
         start, sent = loop.time(), 0
         while mixer.listener is mine:
             due = int((loop.time() - start) * RATE) - sent
+            if due > RATE // 3:
+                # The network held us up. Sending the backlog would leave the speaker that much
+                # further behind for good, so skip it: a short gap now, no extra delay after.
+                sent += due - RATE // 50
+                due = RATE // 50
             if due >= RATE // 100:
-                due = min(due, RATE // 2)
                 await resp.write(mixer.render(due))
                 sent += due
             await asyncio.sleep(0.005)
     except (ConnectionError, asyncio.CancelledError):
         pass
-    log.info("live stream closed")
+    log.info("live stream closed after %.0f s", loop.time() - start)
     return resp
 
 

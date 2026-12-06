@@ -90,3 +90,13 @@ def test_wider_samples():
         assert len(raw) == 10 * 2 * bits // 8 and len(m.wav_header()) == 68
         top = int.from_bytes(raw[-(bits // 8):], "little", signed=True)   # last sample
         assert abs(top / 2 ** (bits - 1) - 0.5) < 0.001
+
+
+def test_sounds_that_waited_too_long_for_the_speaker_are_dropped():
+    m = Mixer(upsample=1)
+    m.play(tone(0.2, RATE), "old")
+    m.play(tone(0.3, RATE), "music", loop=True)
+    for v in m.voices:
+        v.born -= 10                        # both have been waiting ten seconds
+    m.play(tone(0.1, RATE), "fresh")
+    assert abs(out(m, 100)[50, 0] - 0.4) < 0.01   # the loop and the fresh sound, not the old one

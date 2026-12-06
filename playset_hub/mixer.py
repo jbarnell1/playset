@@ -31,6 +31,7 @@ DUCKED = ("music", "ambience")
 DUCK_TO = 0.4
 FADE_S = 0.12
 LOOP_BLEND_S = 1.0
+STALE_S = 1.5                # a sound that waited longer than this for the speaker is dropped
 
 
 def decode(path: Path) -> np.ndarray:
@@ -141,7 +142,12 @@ class Mixer:
 
     def render(self, frames: int) -> bytes:
         """The next `frames` (at RATE) of the mix, as 16-bit stereo at the stream's rate."""
-        self.last_render = time.monotonic()
+        now = time.monotonic()
+        if now - self.last_render > 1.0:
+            # The speaker has only just (re)connected. Sounds that have been waiting would all
+            # play at once and long after their moment: keep the loops and anything fresh.
+            self.voices = [v for v in self.voices if v.loop or now - v.born < STALE_S]
+        self.last_render = now
         mix = np.zeros((frames, 2), dtype=np.float32)
         talking = any(v.channel == "voice" for v in self.voices)
         target = DUCK_TO if talking else 1.0

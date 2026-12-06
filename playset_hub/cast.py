@@ -32,6 +32,21 @@ STREAM_PATH = "/live.wav"
 BACKOFF_S = (2, 5, 10, 30, 60)
 
 
+def stop_browser(browser) -> None:
+    """Stop a speaker search without closing the discovery service it used.
+
+    pychromecast's own stop_discovery() closes that service, which here is shared with the
+    hub link: after it, neither the speaker nor the hub could be found again.
+    """
+    try:
+        zc_browser = getattr(browser, "_zc_browser", None)
+        if zc_browser is not None:
+            zc_browser.cancel()
+        browser.host_browser.stop.set()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 class CastPlayer(Player):
     def __init__(self, speaker: str, themes_root: Path, port: int, *, max_level: float = 0.25,
                  base_url: str = "", warm_minutes: float = 10.0, discover_timeout: float = 8.0,
@@ -131,11 +146,13 @@ class CastPlayer(Player):
         import pychromecast
 
         if self._browser is not None:
+            stop_browser(self._browser)
+            self._browser = None
+        if self._cast is not None:      # or its thread keeps trying to reconnect behind our back
             try:
-                self._browser.stop_discovery()
+                self._cast.disconnect(timeout=2)
             except Exception:  # noqa: BLE001
                 pass
-            self._browser = None
         self._cast = None
         try:
             casts, browser = pychromecast.get_listed_chromecasts(

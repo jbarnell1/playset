@@ -47,3 +47,32 @@ async def _until(cond, timeout=5.0):
     async with asyncio.timeout(timeout):
         while not cond():
             await asyncio.sleep(0.02)
+
+
+async def test_a_light_that_did_not_arrive_is_sent_again_a_few_times():
+    received = []
+
+    async def serve(reader, writer):
+        while line := await reader.readline():
+            received.append(json.loads(line))
+            writer.write(b'{"t":"lit","b":1,"ok":false}\n')   # this button never hears it
+            await writer.drain()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+
+    async def handler(event):
+        pass
+
+    link = HubLink("127.0.0.1", port, handler)
+    task = asyncio.create_task(link.run())
+    try:
+        await _until(lambda: link.connected)
+        assert link.send_light(1, 0, 0, 120)
+        await _until(lambda: len(received) == 4)        # the first try and three more
+        await asyncio.sleep(0.4)
+        assert len(received) == 4 and link.last_lit == {1: False}
+        assert all(m == {"t": "light", "b": 1, "light": 0, "ms": 0, "awake": 120} for m in received)
+    finally:
+        task.cancel()
+        server.close()

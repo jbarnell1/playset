@@ -13,6 +13,8 @@ from typing import Awaitable, Callable
 
 from .events import ButtonEvent, parse_line
 
+LIGHT_RESENDS = 3
+
 log = logging.getLogger(__name__)
 
 EventHandler = Callable[[ButtonEvent], Awaitable[object]]
@@ -88,6 +90,8 @@ class HubLink:
         self.connected = False
         self.info: dict = {}
         self.last_lit: dict[int, bool] = {}
+        self._wanted: dict[int, dict] = {}
+        self._resends: dict[int, int] = {}
         self.error: str | None = None
         self.address: str | None = None
 
@@ -108,7 +112,27 @@ class HubLink:
         return str(resolver.ip_addresses_by_version(IPVersion.V4Only)[0])
 
     def send_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
-        return self._send({"t": "light", "b": int(button), "light": int(light), "ms": int(ms), "awake": int(awake_s)})
+        msg = {"t": "light", "b": int(button), "light": int(light), "ms": int(ms), "awake": int(awake_s)}
+        self._wanted[int(button)] = msg     # what this button should be showing now
+        self._resends[int(button)] = 0
+        return self._send(msg)
+
+    def _light_result(self, button: int, ok: bool) -> None:
+        """The hub says whether a button got its light. One that did not is told again, a few times."""
+        self.last_lit[button] = ok
+        msg = self._wanted.get(button)
+        if ok or msg is None:
+            return
+        tries = self._resends.get(button, 0)
+        if tries >= LIGHT_RESENDS:
+            log.warning("button %d did not get its light command after %d tries", button, tries + 1)
+            return
+        self._resends[button] = tries + 1
+        asyncio.get_running_loop().call_later(0.12, self._resend, button, msg)
+
+    def _resend(self, button: int, msg: dict) -> None:
+        if self._wanted.get(button) is msg:  # nothing newer has been asked for since
+            self._send(msg)
 
     def _send(self, msg: dict) -> bool:
         if not self._writer or self._writer.is_closing():
@@ -173,6 +197,6 @@ class HubLink:
                 self.info = msg
             elif msg.get("t") == "lit":
                 try:
-                    self.last_lit[int(msg["b"])] = bool(msg.get("ok"))
+                    self._light_result(int(msg["b"]), bool(msg.get("ok")))
                 except (KeyError, TypeError, ValueError):
                     pass

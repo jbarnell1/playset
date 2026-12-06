@@ -112,6 +112,7 @@ class Mixer:
         self.last_sound = 0.0
         self._duck = 1.0
         self.listener: object | None = None   # the request now streaming the mix
+        self.stream_started = 0.0             # when that request began (time.monotonic())
 
     @property
     def rate(self) -> int:

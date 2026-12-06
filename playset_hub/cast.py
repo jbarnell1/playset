@@ -47,6 +47,28 @@ def stop_browser(browser) -> None:
         pass
 
 
+class _PlayerWatch:
+    """Logs what the speaker's own player is doing: its state, and how far behind the stream it plays."""
+
+    def __init__(self, mixer):
+        self.mixer, self.state, self.behind = mixer, None, None
+
+    def new_media_status(self, status) -> None:
+        try:
+            state = f"{status.player_state}" + (f" ({status.idle_reason})" if status.idle_reason else "")
+            behind = None
+            if self.mixer is not None and self.mixer.listener is not None and status.player_state == "PLAYING":
+                behind = round((time.monotonic() - self.mixer.stream_started) - (status.adjusted_current_time or 0), 1)
+            if state != self.state or (behind is not None and (self.behind is None or abs(behind - self.behind) >= 0.3)):
+                log.info("speaker player: %s%s", state, "" if behind is None else f", {behind} s behind the stream")
+                self.state, self.behind = state, behind
+        except Exception:  # noqa: BLE001 - only a measurement
+            pass
+
+    def load_media_failed(self, *args) -> None:
+        log.warning("speaker player: could not load the stream %s", args)
+
+
 class CastPlayer(Player):
     def __init__(self, speaker: str, themes_root: Path, port: int, *, max_level: float = 0.25,
                  base_url: str = "", warm_minutes: float = 10.0, discover_timeout: float = 8.0,
@@ -132,6 +154,8 @@ class CastPlayer(Player):
                     continue
                 attempt = 0
             elif self.mixer is not None:
+                if self.mixer.listener is not None:
+                    await self._run(self._ask_status_blocking)   # the reply is logged by _PlayerWatch
                 if self.mixer.attached and time.monotonic() - self.mixer.last_sound > self.warm_s:
                     log.info("no sound for a while: closing the stream to the speaker")
                     await self._run(self._stop_blocking)
@@ -144,6 +168,13 @@ class CastPlayer(Player):
         return await asyncio.get_running_loop().run_in_executor(self._pool, fn, *args)
 
     # ── Blocking work, on the cast thread ────────────────────────────
+    def _ask_status_blocking(self) -> None:
+        try:
+            if self.connected():
+                self._cast.media_controller.update_status()
+        except Exception:  # noqa: BLE001 - only a measurement
+            pass
+
     def _connect_blocking(self) -> bool:
         import pychromecast
 
@@ -176,6 +207,7 @@ class CastPlayer(Player):
             self.error = f"could not connect: {exc}"
             return False
         self._cast, self._level, self.error = cast, None, None
+        cast.media_controller.register_status_listener(_PlayerWatch(self.mixer))
         log.info("cast speaker %r connected (%s)", self.speaker, cast.cast_info.model_name)
         return True
 

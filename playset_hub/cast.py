@@ -112,8 +112,10 @@ class CastPlayer(Player):
 
     async def _ensure_stream(self, volume: int) -> None:
         now = time.monotonic()
-        if not self.mixer.attached and now - self._stream_asked > 4:
+        if self.mixer.needs_stream and now - self._stream_asked > 4:
             self._stream_asked = now
+            log.info("asking the speaker to play the stream (%s)", "it is not connected" if self.mixer.listener is None
+                     else f"nothing sent for {now - self.mixer.last_render:.1f} s")
             await self._run(self._play_blocking, f"{STREAM_PATH}?t={int(time.time())}", "audio/wav", volume, False, "LIVE")
         elif round(max(0, min(100, volume)) / 100 * self.max_level, 3) != self._level:
             await self._run(self._level_blocking, volume)

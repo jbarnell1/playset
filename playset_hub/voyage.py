@@ -169,6 +169,8 @@ class Voyage:
         self.presses: asyncio.Queue[int] = asyncio.Queue()
         self.stations: list[int] = []
         self.lights: dict[int, int] = {}
+        self.late: list[int] = []        # pressed after roll call; they join at the next task
+        self.crew_set = False            # roll call is over
         self.pace = 1.0          # under 1 = quick crew (shorter windows), over 1 = give them longer
         self.level = 0.0         # 0 at the start of the voyage, 1 at the finale: longer chains, harder tasks
         self.wobbles = 0         # times the narrator had to help
@@ -266,6 +268,23 @@ class Voyage:
                 self.hub.set_light(b, self.lights.get(b, OFF), 0, AWAKE_S)
 
     # ── Presses ──────────────────────────────────────────────────────
+    def late_press(self, button: int) -> None:
+        """A button that missed roll call and is pressed later joins the crew at the next task."""
+        known = [int(b["id"]) for b in self.hub.config.buttons]
+        if self.crew_set and button in known and button not in self.stations and button not in self.late:
+            self.late.append(button)
+            self.hub.set_light(button, ON, 600, AWAKE_S)   # a wink: we saw you
+
+    def welcome(self) -> None:
+        if not self.late:
+            return
+        for button in self.late:
+            if button not in self.stations:
+                log.info("voyage: button %d joined late", button)
+                self.stations = sorted([*self.stations, button])
+                self.lights.setdefault(button, OFF)
+        self.late = []
+
     def flush(self) -> None:
         while not self.presses.empty():
             self.presses.get_nowait()
@@ -361,9 +380,9 @@ class Voyage:
         loop = asyncio.get_running_loop()
         end = loop.time() + 25 * self.speed
         while loop.time() < end and len(joined) < len(known):
-            # Once someone is in, stop waiting 6 seconds after the last new arrival.
+            # Once someone is in, stop waiting 12 seconds after the last new arrival.
             waiting = [b for b in known if b not in joined]
-            button = await self.press(min(6.0 if joined else 25.0, (end - loop.time()) / self.speed), among=waiting)
+            button = await self.press(min(12.0 if joined else 25.0, (end - loop.time()) / self.speed), among=waiting)
             if button is None:
                 break
             joined.append(button)
@@ -375,6 +394,7 @@ class Voyage:
         self.stations = sorted(joined)
         self.hub.set_light(0, OFF, 0, AWAKE_S)
         self.lights = {b: OFF for b in self.stations}
+        self.crew_set = True
         await self.say("rollcall_done")
 
     # ── Putting a voyage together ────────────────────────────────────
@@ -488,6 +508,9 @@ class Voyage:
         return None
 
     async def task(self, task: dict) -> None:
+        self.welcome()
+        if not self.can_do(task):        # drawn before the crew changed; never the case in practice
+            return
         self._last_kind = task["kind"]
         await self.play(task.get("say"))
         await getattr(self, "play_" + task["kind"])(task)
@@ -782,6 +805,7 @@ class VoyageMode(Mode):
                 pass
 
     async def on_press(self, hub: "Hub", event: ButtonEvent) -> None:
+        self.voyage.late_press(event.button)
         self.voyage.presses.put_nowait(event.button)
 
 

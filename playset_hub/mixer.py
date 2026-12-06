@@ -122,6 +122,15 @@ class Mixer:
         """True while the speaker is pulling the stream."""
         return time.monotonic() - self.last_render < 1.0
 
+    @property
+    def needs_stream(self) -> bool:
+        """True when the speaker has to be asked (again) to play the stream.
+
+        A connected speaker that falls a second or two behind catches up by itself; asking it
+        again then would cut the sound for longer than the hiccup did.
+        """
+        return self.listener is None or time.monotonic() - self.last_render > 5.0
+
     def play(self, data: np.ndarray, channel: str = "main", gain: float = 1.0, loop: bool = False,
              layer: bool = False) -> None:
         if not layer:

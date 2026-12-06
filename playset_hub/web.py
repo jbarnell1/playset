@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import itertools
 import logging
+import time
 import wave
 from pathlib import Path
 
@@ -185,6 +186,7 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
     try:
         await resp.write(mixer.wav_header())
         start, sent = loop.time(), 0
+        mixer.stream_started = time.monotonic()
         while mixer.listener is mine:
             due = int((loop.time() - start) * RATE) - sent
             if due > RATE // 3:

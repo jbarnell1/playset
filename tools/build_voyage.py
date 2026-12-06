@@ -130,7 +130,34 @@ def build(theme: dict, out: Path) -> dict:
         data["stations"][str(b)] = {"name": st["name"], "call": lines(f"call-{b}", st["call"]), "sfx": sfx}
     for key, items in theme["say"].items():
         data["say"][key] = lines(f"say-{key}", items)
-    for e in theme["encounters"]:
+    def task(prefix: str, t: dict) -> dict:
+        out = {k: v for k, v in t.items() if k not in ("say", "win", "sfx", "loop")}
+        out["say"] = lines(f"{prefix}-say", t.get("say"))
+        loop = t.get("loop") or (theme["sfx"].get("hold") if t["kind"] == "hold" else None)
+        out["loop"] = fx(f"{prefix}-loop", loop)
+        if "win" in t:
+            out["win"] = lines(f"{prefix}-win", t["win"])
+        if t.get("sfx"):
+            out["sfx"] = fx(f"{prefix}-sfx", t["sfx"])
+        return out
+
+    if "scenes" in theme:
+        data["scenes"], data["surprises"] = [], []
+        data.pop("encounters")
+    for sc in theme.get("scenes", []):
+        sid = sc["id"]
+        scene = {k: v for k, v in sc.items() if k not in ("intro", "win", "sfx", "tasks", "choose")}
+        scene["intro"], scene["win"] = lines(f"{sid}-intro", sc.get("intro")), lines(f"{sid}-win", sc.get("win"))
+        scene["sfx"] = fx(f"{sid}-sfx", sc.get("sfx"))
+        scene["tasks"] = [task(f"{sid}-t{k}", t) for k, t in enumerate(sc.get("tasks", []), 1)]
+        if sc.get("choose"):
+            scene["choose"] = [{"say": lines(f"{sid}-opt{k}-say", o["say"]),
+                                "picked": lines(f"{sid}-opt{k}-picked", o["picked"]), "next": o["next"]}
+                               for k, o in enumerate(sc["choose"], 1)]
+        data["scenes"].append(scene)
+    for su in theme.get("surprises", []):
+        data["surprises"].append({"id": su["id"], "name": su["name"], **task(f"sur-{su['id']}", su)})
+    for e in theme.get("encounters", []):
         eid = e["id"]
         enc = {k: v for k, v in e.items() if k not in ("intro", "win", "sfx", "loop", "options")}
         enc["intro"], enc["win"] = lines(f"{eid}-intro", e.get("intro")), lines(f"{eid}-win", e.get("win"))

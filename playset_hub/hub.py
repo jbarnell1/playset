@@ -19,6 +19,7 @@ from .themes import ClipPicker, ThemeLibrary
 from .voyage import LENGTHS, Voyage, VoyageContent, VoyageLog, VoyageMode
 
 log = logging.getLogger(__name__)
+trace = logging.getLogger("playset_hub.trace")   # what happened during a voyage, step by step
 
 
 @dataclass
@@ -103,6 +104,10 @@ class Hub:
             status.battery_mv = event.battery_mv
         if self.is_battery_low(status):
             log.warning("button %d battery low: %d mV", event.button, status.battery_mv)
+        if self.voyage is not None and event.event != EVENT_CHECKIN:
+            trace.info("button %d %s (seq %d)", event.button,
+                       {EVENT_PRESS: "press", EVENT_RELEASE: "release", EVENT_LONG: "long"}.get(event.event, event.event),
+                       event.seq)
         if event.event == EVENT_CHECKIN:
             log.info("button %d checked in: %d mV", event.button, event.battery_mv)
             return True

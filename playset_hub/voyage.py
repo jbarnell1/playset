@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from .hub import Hub
 
 log = logging.getLogger(__name__)
+trace = logging.getLogger("playset_hub.trace")   # what happened during a voyage, step by step
 
 OFF, ON, BLINK, FAST = 0, 1, 2, 3
 LENGTHS = {"short": 3, "normal": 5, "long": 8}  # scenes before the finale: about 5, 10, 15 minutes
@@ -219,6 +220,7 @@ class Voyage:
         return True
 
     async def say(self, key: str, wait: bool = True) -> None:
+        trace.info("say %s", key)
         await self.play(self.content.say.get(key), wait)
 
     async def fx(self, ids, wait: bool = False, lead: float = 0.0) -> None:
@@ -256,6 +258,7 @@ class Voyage:
     def light(self, button: int, mode: int, ms: int = 0) -> None:
         self.lights[button] = OFF if ms else mode
         self.hub.set_light(button, mode, ms, AWAKE_S)
+        trace.info("light %d %s%s", button, ("off", "on", "blink", "fast")[mode], f" for {ms} ms" if ms else "")
 
     def light_all(self, mode: int) -> None:
         for b in self.stations:
@@ -312,6 +315,7 @@ class Voyage:
 
     async def helped(self) -> None:
         self.wobbles += 1
+        trace.info("crew needed help")
         await self.say("help")
 
     def amount(self, task: dict, key: str, easy: float, hard: float) -> int:
@@ -512,6 +516,7 @@ class Voyage:
         if not self.can_do(task):        # drawn before the crew changed; never the case in practice
             return
         self._last_kind = task["kind"]
+        trace.info("task %s in %s, crew %s, down %s", task["kind"], self.now_playing, self.stations, sorted(self.hub.down))
         await self.play(task.get("say"))
         await getattr(self, "play_" + task["kind"])(task)
         self.light_all(OFF)

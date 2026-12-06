@@ -49,7 +49,7 @@ def parse_line(line: str) -> ButtonEvent | None:
 
 
 class Deduper:
-    """Drops an event whose (button, seq) was already seen within `window_s`.
+    """Drops an event whose (button, seq) was seen in the last `window_s`, counted from its latest sighting.
 
     A time window rather than "seq must increase" so a button that cold-boots
     (and restarts its counter) is never silenced.
@@ -65,7 +65,8 @@ class Deduper:
         cutoff = now - self.window_s
         self._seen = {k: t for k, t in self._seen.items() if t >= cutoff}
         key = (event.button, event.seq)
-        if key in self._seen:
-            return True
+        duplicate = key in self._seen
+        # Every sighting restarts the window: a button with a weak signal can keep re-sending
+        # one press for many seconds, and none of those may count as a new press.
         self._seen[key] = now
-        return False
+        return duplicate

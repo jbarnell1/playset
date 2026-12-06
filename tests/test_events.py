@@ -32,3 +32,14 @@ def test_dedupe_accepts_same_seq_after_window(clock):
     assert not d.is_duplicate(ButtonEvent(1, 5))
     clock.t += 2.5
     assert not d.is_duplicate(ButtonEvent(1, 5))
+
+
+def test_a_press_resent_for_a_long_time_counts_once():
+    now = [0.0]
+    d = Deduper(window_s=2.0, clock=lambda: now[0])
+    assert not d.is_duplicate(ButtonEvent(1, 7))
+    for _ in range(20):                 # the same press, re-sent every 1.5 s for half a minute
+        now[0] += 1.5
+        assert d.is_duplicate(ButtonEvent(1, 7))
+    now[0] += 1.5
+    assert not d.is_duplicate(ButtonEvent(1, 8))

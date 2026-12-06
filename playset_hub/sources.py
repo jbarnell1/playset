@@ -113,8 +113,12 @@ class HubLink:
 
     def send_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
         msg = {"t": "light", "b": int(button), "light": int(light), "ms": int(ms), "awake": int(awake_s)}
-        self._wanted[int(button)] = msg     # what this button should be showing now
-        self._resends[int(button)] = 0
+        if int(button) == 0:                # every button: what each was told before no longer holds
+            self._wanted = {b: {**msg, "b": b} for b in self._wanted}
+            self._resends = {}
+        else:
+            self._wanted[int(button)] = msg  # what this button should be showing now
+            self._resends[int(button)] = 0
         return self._send(msg)
 
     def _light_result(self, button: int, ok: bool) -> None:

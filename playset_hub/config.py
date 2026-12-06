@@ -66,8 +66,12 @@ class Config:
     # send clips one at a time. The stream is 48 kHz times cast_stream_upsample: the speaker
     # buffers about 200 kB, so a heavier stream plays sooner: upsample 2 at 16 bits is about
     # 0.75 s behind, 4 at 16 bits 0.5 s, 4 at 32 bits 0.35 s (12 Mbit/s over Wi-Fi).
+    # The default is the plain 48 kHz stream, about 1.3 s behind. Heavier settings start sooner but
+    # a Nest Audio stops reading them after 20 to 60 seconds, so they are only for experiments.
     cast_stream: bool = True
-    cast_stream_upsample: int = 2
+    cast_stream_upsample: int = 1
+    # For testing: record what is sent to the speaker (16 kHz mono, with times) into the data folder.
+    cast_stream_tap: bool = False
     cast_stream_bits: int = 16  # 16, 24 or 32
 
     @classmethod

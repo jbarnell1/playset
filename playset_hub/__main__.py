@@ -52,7 +52,9 @@ async def main_async(args: argparse.Namespace) -> None:
 
         player = CastPlayer(cast_speaker, args.themes, port, max_level=config.cast_max_level,
                             base_url=config.cast_base_url, warm_minutes=config.cast_warm_minutes,
-                            mixer=Mixer(config.cast_stream_upsample, config.cast_stream_bits) if config.cast_stream else None)
+                            mixer=Mixer(config.cast_stream_upsample, config.cast_stream_bits,
+                                        tap=args.data / "stream-tap.bin" if config.cast_stream_tap else None)
+                            if config.cast_stream else None)
         tasks.append(asyncio.create_task(player.run()))
     else:
         player = SubprocessPlayer(config.player_cmd, config.queue_limit)

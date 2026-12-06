@@ -470,12 +470,11 @@ class Voyage:
         tasks = self.draw_tasks(scene)
         self.history.append((str(scene.get("id")), [t["kind"] for t in tasks]))
         for n, task in enumerate(tasks):
-            if n:
-                if surprise is not None:
-                    await self.surprise(surprise)
-                    surprise = None
-                elif self.rng.random() < 0.6:
-                    await self.say("next")
+            if surprise is not None and n == len(tasks) - 1:   # just before the scene's last task
+                await self.surprise(surprise)
+                surprise = None
+            elif n and self.rng.random() < 0.6:
+                await self.say("next")
             await self.task(task)
             if n < len(tasks) - 1:
                 await self.fx(self.content.sfx.get("step"), lead=0.5)

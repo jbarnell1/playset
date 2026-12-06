@@ -27,6 +27,8 @@ def shared_zeroconf():
     on all of them runs into the kernel's membership limit and can leave the real one out.
     """
     global _zeroconf
+    if _zeroconf is not None and getattr(_zeroconf, "done", False):
+        _zeroconf = None                # something closed it: start a new one
     if _zeroconf is None:
         from zeroconf import IPVersion, Zeroconf
 

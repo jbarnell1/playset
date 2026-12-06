@@ -80,8 +80,8 @@ async def run_voyage(hub, buttons, timeout=20):
         await bot
 
 
-def voyage_hub(make_hub, themes_dir, tmp_path, **kw):
-    add_voyage(themes_dir)
+def voyage_hub(make_hub, themes_dir, tmp_path, kinds=None, **kw):
+    add_voyage(themes_dir, **({"kinds": kinds} if kinds else {}))
     hub = make_hub(**kw)
     hub.link = FakeLink()
     hub.voyage_speed = 0.002
@@ -183,7 +183,7 @@ async def test_voyage_api(make_hub, themes_dir, tmp_path, aiohttp_client):
 async def test_voyage_layers_music_and_effects_when_the_player_can_mix(make_hub, themes_dir, tmp_path):
     from playset_hub.player import RecordingPlayer
 
-    hub = voyage_hub(make_hub, themes_dir, tmp_path)
+    hub = voyage_hub(make_hub, themes_dir, tmp_path, kinds=("follow", "pump", "chase"))
     path = themes_dir / "spaceship" / "voyage" / "voyage.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     for cid in ("music-1", "ambience", "fx-win", "fx-launch", "follow-sfx"):
@@ -206,7 +206,7 @@ async def test_voyage_layers_music_and_effects_when_the_player_can_mix(make_hub,
 async def test_hold_game_needs_a_button_that_reports_release(make_hub, themes_dir, tmp_path):
     from playset_hub.events import EVENT_RELEASE
 
-    hub = voyage_hub(make_hub, themes_dir, tmp_path)
+    hub = voyage_hub(make_hub, themes_dir, tmp_path, kinds=("follow", "hold", "pump"))
     assert await hub.start_voyage("spaceship", "long")
     await run_voyage(hub, [1, 6])           # nobody has ever sent a release: no hold game
     assert "hold-intro" not in {p[0].stem for p in hub.player.played}

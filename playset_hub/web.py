@@ -192,6 +192,9 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
             if due > RATE // 3:
                 # The network held us up. Sending the backlog would leave the speaker that much
                 # further behind for good, so skip it: a short gap now, no extra delay after.
+                mixer.skipped += due - RATE // 50
+                log.warning("live stream: skipped %.2f s of audio to stay in step (%.1f s in all)",
+                            (due - RATE // 50) / RATE, mixer.skipped / RATE)
                 sent += due - RATE // 50
                 due = RATE // 50
             if due >= RATE // 100:

@@ -104,7 +104,9 @@ class Voice:
 
 
 class Mixer:
-    def __init__(self, upsample: int = 2, bits: int = 16):
+    def __init__(self, upsample: int = 1, bits: int = 16, tap: Path | None = None):
+        self.tap = open(tap, "wb") if tap else None   # what was sent, for comparing with what was heard
+        self.skipped = 0                              # frames dropped because the speaker fell behind
         self.upsample = max(1, int(upsample))
         self.bits = bits if bits in (16, 24, 32) else 16
         self.voices: list[Voice] = []
@@ -191,6 +193,12 @@ class Mixer:
         if keep:
             self.last_sound = self.last_render
         mix = np.clip(mix, -1.0, 1.0)
+        if self.tap is not None:
+            import struct
+
+            mono = (mix[::3, 0] * 32767).astype("<i2")
+            self.tap.write(struct.pack("<dI", time.time(), len(mono)) + mono.tobytes())
+            self.tap.flush()
         if self.upsample > 1:
             mix = np.repeat(mix, self.upsample, axis=0)
         if self.bits == 16:

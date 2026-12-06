@@ -76,3 +76,13 @@ async def test_a_light_that_did_not_arrive_is_sent_again_a_few_times():
     finally:
         task.cancel()
         server.close()
+
+
+def test_a_command_for_every_button_replaces_what_each_was_told_before():
+    async def handler(event):
+        pass
+
+    link = HubLink("127.0.0.1", 1, handler)
+    link.send_light(1, 1, 0, 120)           # button 1: on
+    link.send_light(0, 0, 0, 120)           # everybody: off
+    assert link._wanted[1] == {"t": "light", "b": 1, "light": 0, "ms": 0, "awake": 120}

@@ -327,3 +327,31 @@ async def test_a_crew_that_needs_help_gets_a_rest_scene(make_hub, themes_dir, tm
     assert "breather" in ids and "treat" not in ids
     assert "say-rest" in [p[0].stem for p in hub.player.played]
     assert hub.last_voyage is not None                           # and still gets home
+
+
+async def test_a_button_that_missed_roll_call_joins_when_it_is_pressed(make_hub, themes_dir, tmp_path):
+    hub = voyage_hub(make_hub, themes_dir, tmp_path)
+    assert await hub.start_voyage("spaceship", "short")
+    voyage = hub.voyage
+    voyage.stations, voyage.crew_set = [6], True
+    voyage.late_press(1)
+    voyage.late_press(1)
+    voyage.late_press(9)                    # not one of ours
+    assert voyage.late == [1] and voyage.stations == [6]   # not until the next task starts
+    voyage.welcome()
+    assert voyage.stations == [1, 6] and voyage.late == []
+    await hub.stop_voyage()
+
+
+def test_a_short_stall_does_not_restart_the_stream():
+    import time
+
+    from playset_hub.mixer import Mixer
+
+    m = Mixer()
+    assert m.needs_stream                   # nobody is listening yet
+    m.listener = object()
+    m.last_render = time.monotonic() - 2
+    assert not m.needs_stream               # connected and only a little behind
+    m.last_render = time.monotonic() - 9
+    assert m.needs_stream

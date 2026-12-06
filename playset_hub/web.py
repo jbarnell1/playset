@@ -178,6 +178,7 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
     from .mixer import RATE
 
     loop = asyncio.get_running_loop()
+    why = "it could not start"
     mine = mixer.listener = object()  # a newer listener takes over from an older one
     start = loop.time()
     log.info("live stream opened by %s at %d Hz, %d bits", request.remote, mixer.rate, mixer.bits)
@@ -192,12 +193,21 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
                 sent += due - RATE // 50
                 due = RATE // 50
             if due >= RATE // 100:
+                before = loop.time()
                 await resp.write(mixer.render(due))
                 sent += due
+                if loop.time() - before > 0.5:
+                    log.warning("live stream: the speaker took %.1f s to accept audio", loop.time() - before)
+            before = loop.time()
             await asyncio.sleep(0.005)
+            if loop.time() - before > 0.5:
+                log.warning("live stream: the app was busy for %.1f s", loop.time() - before)
+        why = "replaced by a new stream"
     except (ConnectionError, asyncio.CancelledError):
-        pass
-    log.info("live stream closed after %.0f s", loop.time() - start)
+        why = "the speaker hung up"
+    if mixer.listener is mine:
+        mixer.listener = None
+    log.info("live stream closed after %.0f s: %s", loop.time() - start, why)
     return resp
 
 

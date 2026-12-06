@@ -61,10 +61,13 @@ uv run pytest
 
 ## Voyages
 
-A voyage is a 5 to 15 minute story game for the lit buttons, put together fresh each run from a
-theme's shuffled pieces: a roll call, a handful of short games (follow the light, pump, chase,
-echo, freeze, press together, choose a path), a surprise visitor or two, a finale and a treasure
-for the sticker book. Nobody can lose; a slow crew gets a nudge, then help.
+A voyage is a 5 to 15 minute story game for the lit buttons, assembled fresh each run from a
+theme's pools. A scene is a story beat with a pool of tasks it can be played with (follow the
+light, pump, chase, echo, freeze, press together, hold, everybody press, press any). Each run
+draws the scenes, then one to three tasks for each, in a random order; the chains grow as the
+voyage goes on. A surprise can interrupt a scene, a fork lets the crew choose the way, a crew
+doing well earns a bonus scene and one that needs it gets a rest. It ends with a finale and a
+treasure for the sticker book. Nobody can lose; a slow crew gets a nudge, then help.
 
 Start one from the Voyage tab (pick the theme and length), or hold the hub's own button for
 3 seconds for a surprise theme. The same hold stops a voyage that is running. A theme can run

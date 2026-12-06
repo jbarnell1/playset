@@ -7,7 +7,7 @@ from playset_hub.events import EVENT_LONG, ButtonEvent
 from playset_hub.voyage import KINDS, Voyage, VoyageContent
 
 
-def add_voyage(themes_dir, theme="spaceship", kinds=KINDS):
+def add_voyage(themes_dir, theme="spaceship", kinds=KINDS + ("choose",)):
     clips = {}
 
     def clip(name):
@@ -132,7 +132,7 @@ async def test_choice_adds_the_chosen_side_trip(make_hub, themes_dir, tmp_path):
     bot = asyncio.create_task(crew(hub, [1, 2], stop))
     from playset_hub.voyage import VoyageMode
     hub.mode = VoyageMode(voyage)
-    follow_up = await voyage.play_choose(content.encounter("fork"))
+    follow_up = await voyage.choose(content.scene("fork"))
     stop.set()
     await bot
     assert follow_up["id"] in ("side-a", "side-b")
@@ -240,6 +240,7 @@ async def test_stopping_from_the_hub_button_takes_a_longer_hold(make_hub, themes
 
     hub = voyage_hub(make_hub, themes_dir, tmp_path)
     hub.stop_hold_s = 0.05
+    hub.voyage_speed = 1.0   # real time: the voyage must still be running at the end
     await hub.handle_event(ButtonEvent(6, 1))
     await hub.handle_event(ButtonEvent(6, 2, event=EVENT_RELEASE))
     assert await hub.start_voyage("spaceship", "long")
@@ -252,3 +253,77 @@ async def test_stopping_from_the_hub_button_takes_a_longer_hold(make_hub, themes
     await hub.handle_event(ButtonEvent(6, 7, event=EVENT_LONG))
     await asyncio.sleep(0.1)                                       # kept down: stops
     assert hub.voyage is None
+
+
+def add_scene_voyage(themes_dir, theme="spaceship"):
+    """A voyage in the scene format: every scene has a pool of tasks to draw from."""
+    clips = {}
+
+    def clip(name):
+        clips[name] = {"file": name + ".mp3", "dur": 1.0}
+        return [name]
+
+    def scene(sid, kinds=("follow", "pump", "echo", "all"), **flags):
+        return {"id": sid, "name": sid, "intro": clip(sid + "-intro"), "win": clip(sid + "-win"), **flags,
+                "tasks": [{"kind": k, "say": clip(f"{sid}-{k}")} for k in kinds]}
+
+    data = {
+        "title": "Scenes",
+        "stations": {str(b): {"name": f"S{b}", "call": clip(f"call-{b}"), "sfx": clip(f"sfx-{b}")} for b in range(1, 7)},
+        "say": {k: clip("say-" + k) for k in ("rollcall", "launch", "travel", "help", "go", "bonus", "rest", "next",
+                                              "ending_great", "ending_wobbly")},
+        "scenes": [scene(f"s{i}") for i in range(1, 9)] + [
+            scene("treat", ("any",), bonus=True), scene("breather", ("any",), rest=True), scene("end", finale=True)],
+        "surprises": [{"id": "pop", "name": "Pop", "kind": "any", "say": clip("pop-say"), "win": clip("pop-win")}],
+        "treasures": [{"id": "a", "name": "a", "icon": "⭐", "clip": clip("treasure-a")[0]}],
+        "clips": clips,
+    }
+    folder = themes_dir / theme / "voyage"
+    folder.mkdir(parents=True)
+    (folder / "voyage.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+async def scene_voyage(make_hub, themes_dir, tmp_path, buttons):
+    add_scene_voyage(themes_dir)
+    hub = make_hub()
+    hub.link = FakeLink()
+    hub.voyage_speed = 0.002
+    hub.voyage_log.path = tmp_path / "data" / "voyages.json"
+    assert await hub.start_voyage("spaceship", "long")
+    voyage = hub.voyage
+    await run_voyage(hub, buttons)
+    return hub, voyage
+
+
+async def test_scenes_draw_longer_chains_as_the_voyage_goes_on(make_hub, themes_dir, tmp_path):
+    hub, voyage = await scene_voyage(make_hub, themes_dir, tmp_path, [1, 2, 6])
+    drawn = dict(voyage.history)
+    ordinary = [kinds for sid, kinds in voyage.history if sid.startswith("s")]
+    assert len(ordinary) == 8
+    assert len(ordinary[0]) == 1 and len(ordinary[-1]) == 3     # one task at first, three near the end
+    assert len(drawn["end"]) == 3 and voyage.history[-1][0] == "end"
+    assert all(len(set(kinds)) == len(kinds) for kinds in drawn.values())   # no task twice in a scene
+    assert "pop" in drawn                                        # the surprise turned up
+    played = [p[0].stem for p in hub.player.played]
+    assert played.index("pop-say") > 0 and "say-next" in played
+    # every task that was drawn had its own instruction spoken
+    for sid, kinds in voyage.history:
+        if sid != "pop":
+            assert all(f"{sid}-{k}" in played for k in kinds)
+
+
+async def test_a_crew_doing_well_earns_the_bonus_scene(make_hub, themes_dir, tmp_path):
+    hub, voyage = await scene_voyage(make_hub, themes_dir, tmp_path, [1, 2, 3, 4, 5, 6])
+    ids = [sid for sid, _ in voyage.history]
+    if voyage.wobbles == 0:
+        assert "treat" in ids and "breather" not in ids
+        assert "say-bonus" in [p[0].stem for p in hub.player.played]
+    assert ids.count("treat") <= 1
+
+
+async def test_a_crew_that_needs_help_gets_a_rest_scene(make_hub, themes_dir, tmp_path):
+    hub, voyage = await scene_voyage(make_hub, themes_dir, tmp_path, [])
+    ids = [sid for sid, _ in voyage.history]
+    assert "breather" in ids and "treat" not in ids
+    assert "say-rest" in [p[0].stem for p in hub.player.played]
+    assert hub.last_voyage is not None                           # and still gets home

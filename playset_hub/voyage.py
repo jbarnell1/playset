@@ -1,4 +1,4 @@
-"""Voyages: a story game put together fresh each time from a theme's shuffled pieces.
+"""Voyages: a story game assembled fresh each time from a theme's pools.
 
 A theme that can run voyages has `voyage/voyage.json` beside its button folders (written by
 tools/build_voyage.py) and the clips it names:
@@ -6,18 +6,33 @@ tools/build_voyage.py) and the clips it names:
     {"title": "Space voyage",
      "stations": {"1": {"name": "Thrusters", "call": ["call-1"], "sfx": ["sfx-1"]}, ...},
      "say": {"rollcall": ["rollcall-1", ...], "praise": [...], ...},      see SAY_KEYS
-     "encounters": [{"id": "asteroids", "name": "Asteroid field", "kind": "follow",
-                     "intro": ["asteroids-intro"], "win": ["asteroids-win"]}, ...],
+     "scenes": [{"id": "asteroids", "name": "Asteroid field",
+                 "intro": ["asteroids-intro-1"],           the story beat, no instructions
+                 "tasks": [{"kind": "follow", "say": ["asteroids-t1-1"]},
+                           {"kind": "hold", "say": ["asteroids-t2-1"], "station": 2}, ...],
+                 "win": ["asteroids-win-1"]}, ...],
+     "surprises": [{"id": "comet", "name": "A comet!", "kind": "chase", "say": [...], "win": [...]}],
      "visitors": [{"id": "space-cow", "name": "Space cow", "clip": "visitor-space-cow"}],
      "treasures": [{"id": "moon-cheese", "name": "Moon cheese", "icon": "🧀", "clip": "treasure-moon-cheese"}],
      "clips": {"call-1": {"file": "call-1.mp3", "dur": 1.2}, ...}}
 
+A scene is a story beat with a pool of tasks it can be played with; a task is one mechanic
+(see KINDS) and the line that explains it. Each run draws the scenes, then for every scene draws
+one to three tasks from its pool, in a random order. The chains get longer and the tasks a
+little harder as the voyage goes on. A surprise can interrupt a scene, a crew that is flying
+well earns a "bonus" scene, a crew that needs a breather gets a "rest" scene, and a "choose"
+scene lets the crew pick what comes next. Scene flags: finale, bonus, rest, only_after_choice.
+
 Every list of clip ids is a set of variations; one is picked at random. Nobody can lose: a slow
 crew gets a nudge, then help, and the only cost is a "wobbly" ending.
 
+Older files have "encounters" instead of "scenes": one fixed mechanic each, explained in the
+intro. They are read as scenes with a single task.
+
 Optional, for a player that mixes sounds live (see mixer.py): "music" and "ambience" (clip ids,
-looped under the whole voyage), "sfx" {"win", "treasure", "visitor", "launch", "arrive"}, and
-per encounter "sfx" (played under its intro) and "loop" (played on each hit).
+looped under the whole voyage), "sfx" {"win", "treasure", "visitor", "launch", "arrive",
+"step"}, per scene "sfx" (played under its intro) and per task "loop" (played on each hit, or
+while a button is held).
 
 The speaker plays a little behind (up to a second), so lights are the cue to act and sounds
 are the reward. Buttons only stay awake while the hub keeps telling them to, so the voyage
@@ -44,13 +59,23 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 OFF, ON, BLINK, FAST = 0, 1, 2, 3
-LENGTHS = {"short": 3, "normal": 5, "long": 8}  # encounters before the finale: about 5, 10, 15 minutes
-KINDS = ("follow", "pump", "chase", "echo", "freeze", "together", "choose", "hold")
+LENGTHS = {"short": 3, "normal": 5, "long": 8}  # scenes before the finale: about 5, 10, 15 minutes
+# What a task can ask for:
+#   follow    the narrator calls stations one by one; press the one that blinks
+#   pump      one button blinks fast; press it lots of times
+#   chase     a light hops from button to button; press it before it moves
+#   echo      watch the lights, then press them in the same order
+#   freeze    hands off until the lights come on, then press
+#   together  two buttons blink; press both at the same time
+#   hold      one button blinks; press it and keep it down until told to let go
+#   all       every button blinks; each one has to be pressed once
+#   any       every button blinks; press any one
+KINDS = ("follow", "pump", "chase", "echo", "freeze", "together", "hold", "all", "any")
 NEEDS_TWO = ("chase", "together")
 SAY_KEYS = (
     "rollcall", "rollcall_done", "launch", "travel", "praise", "nudge", "help", "oops", "go",
     "watch", "your_turn", "again", "hello", "treasure", "ending_great", "ending_good",
-    "ending_wobbly", "cancel", "hold_on", "let_go",
+    "ending_wobbly", "cancel", "hold_on", "let_go", "next", "bonus", "rest",
 )
 GAIN = {"voice": 1.0, "sfx": 0.75, "music": 0.4, "ambience": 0.3, "hold": 0.6}
 AWAKE_S = 120
@@ -63,6 +88,18 @@ class Clip:
     dur: float
 
 
+def _scene_from_encounter(e: dict) -> dict:
+    """An old-style encounter as a scene: one task, already explained by the intro."""
+    scene = {k: e[k] for k in ("id", "name", "intro", "win", "sfx", "finale", "only_after_choice", "min_buttons")
+             if k in e}
+    if e.get("kind") == "choose":
+        scene["choose"] = e.get("options") or []
+    else:
+        scene["tasks"] = [{k: v for k, v in e.items() if k in ("kind", "loop", "steps", "presses", "catches",
+                                                                "hops", "length", "seconds")}]
+    return scene
+
+
 class VoyageContent:
     def __init__(self, folder: Path, data: dict):
         self.folder = folder
@@ -70,7 +107,16 @@ class VoyageContent:
         self.title = str(data.get("title") or "Voyage")
         self.stations = {int(k): v for k, v in (data.get("stations") or {}).items()}
         self.say = data.get("say") or {}
-        self.encounters = [e for e in data.get("encounters") or [] if e.get("kind") in KINDS]
+        scenes = data.get("scenes")
+        if scenes is None:
+            scenes = [_scene_from_encounter(e) for e in data.get("encounters") or []]
+        self.scenes = []
+        for s in scenes:
+            s = dict(s)
+            s["tasks"] = [t for t in s.get("tasks") or [] if t.get("kind") in KINDS]
+            if s["tasks"] or len(s.get("choose") or []) >= 2:
+                self.scenes.append(s)
+        self.surprises = [s for s in data.get("surprises") or [] if s.get("kind") in KINDS]
         self.visitors = data.get("visitors") or []
         self.treasures = data.get("treasures") or []
         self.music = data.get("music") or []
@@ -90,9 +136,13 @@ class VoyageContent:
         except (OSError, json.JSONDecodeError):
             return None
         content = cls(path.parent, data) if isinstance(data, dict) else None
-        if content is None or not any(not e.get("finale") for e in content.encounters):
+        if content is None or not any(cls.ordinary(s) for s in content.scenes):
             return None
         return content
+
+    @staticmethod
+    def ordinary(scene: dict) -> bool:
+        return not any(scene.get(flag) for flag in ("finale", "bonus", "rest", "only_after_choice"))
 
     def clip(self, clip_id: str | None) -> Clip | None:
         entry = self._clips.get(clip_id) if clip_id else None
@@ -100,8 +150,8 @@ class VoyageContent:
             return None
         return Clip(self.folder / entry["file"], float(entry.get("dur", 2.0)))
 
-    def encounter(self, enc_id: str) -> dict | None:
-        return next((e for e in self.encounters if e.get("id") == enc_id), None)
+    def scene(self, scene_id: str) -> dict | None:
+        return next((s for s in self.scenes if s.get("id") == scene_id), None)
 
 
 class Voyage:
@@ -120,6 +170,7 @@ class Voyage:
         self.stations: list[int] = []
         self.lights: dict[int, int] = {}
         self.pace = 1.0          # under 1 = quick crew (shorter windows), over 1 = give them longer
+        self.level = 0.0         # 0 at the start of the voyage, 1 at the finale: longer chains, harder tasks
         self.wobbles = 0         # times the narrator had to help
         self.stars = 0
         self.step = 0
@@ -127,8 +178,10 @@ class Voyage:
         self.now_playing = "Getting ready"
         self.treasure: dict | None = None
         self.finished = False
-        self.holding: int | None = None   # the button a hold game is asking for, if any
+        self.holding: int | None = None   # the button a hold task is asking for, if any
+        self.history: list[tuple[str, list[str]]] = []   # (scene id, task kinds played), for the log and tests
         self._last: dict[str, str] = {}
+        self._last_kind: str | None = None
 
     # ── Sound ────────────────────────────────────────────────────────
     def _pick(self, ids) -> str | None:
@@ -146,11 +199,11 @@ class Voyage:
         return bool(getattr(self.hub.player, "layers", False))
 
     async def play(self, ids, wait: bool = True, channel: str = "voice", loop: bool = False,
-                   wait_cap: float | None = None) -> None:
+                   wait_cap: float | None = None) -> bool:
         """Play one of `ids` (a clip id or a list of variations). With `wait`, return when it has finished."""
         clip = self.content.clip(self._pick(ids))
         if clip is None:
-            return
+            return False
         if self.layers:
             # Voices take turns; effects pile up on top of each other and the music.
             await self.hub.player.play(clip.path, self.hub.effective_volume, True, channel=channel,
@@ -161,6 +214,7 @@ class Voyage:
             gap = self.lag_s
         if wait:
             await self.sleep((clip.dur if wait_cap is None else min(clip.dur, wait_cap)) + gap)
+        return True
 
     async def say(self, key: str, wait: bool = True) -> None:
         await self.play(self.content.say.get(key), wait)
@@ -170,12 +224,18 @@ class Voyage:
         `lead` lets it sound alone for that long before the caller carries on."""
         if not self.layers:
             return
-        await self.play(ids, wait, channel="sfx")
-        if lead and not wait and self.content.clip(self._pick(ids)):
+        if await self.play(ids, wait, channel="sfx") and lead and not wait:
             await self.sleep(lead)
 
+    def station_sfx(self, button: int):
+        return (self.content.stations.get(button) or {}).get("sfx")
+
     async def station_sound(self, button: int, wait: bool = False) -> None:
-        await self.play((self.content.stations.get(button) or {}).get("sfx"), wait, channel="sfx")
+        await self.play(self.station_sfx(button), wait, channel="sfx")
+
+    async def hit(self, task: dict, button: int, wait: bool = False) -> None:
+        """The sound of one good press in a task: the task's own, or the station's."""
+        await self.play(task.get("loop") or self.station_sfx(button), wait, channel="sfx", wait_cap=1.0)
 
     async def background(self, on: bool) -> None:
         if not self.layers:
@@ -235,6 +295,12 @@ class Voyage:
         self.wobbles += 1
         await self.say("help")
 
+    def amount(self, task: dict, key: str, easy: float, hard: float) -> int:
+        """How much of something a task asks for: its own number, or more as the voyage goes on."""
+        if key in task:
+            return int(task[key])
+        return int(round(easy + (hard - easy) * self.level))
+
     # ── The run ──────────────────────────────────────────────────────
     async def run(self) -> None:
         keeper = asyncio.create_task(self.keep_awake())
@@ -248,16 +314,26 @@ class Voyage:
             visitor_slots = set(self.rng.sample(range(1, len(plan)), k=min(len(plan) - 1, self.rng.choice((1, 2))))) \
                 if len(plan) > 1 and self.content.visitors else set()
             visitors = self.rng.sample(self.content.visitors, k=min(len(self.content.visitors), len(visitor_slots)))
+            surprises = self.surprise_scenes(plan)
+            detour_at = len(plan) // 2 if len(plan) >= 3 else -1   # where a bonus or a rest can be added
             i = 0
             while i < len(plan):
-                enc = plan[i]
+                scene = plan[i]
                 self.step = i + 1
+                self.level = 1.0 if scene.get("finale") else min(1.0, i / max(1, len(plan) - 1))
+                if i == detour_at:
+                    detour_at = -1
+                    extra = self.detour()
+                    if extra is not None:
+                        plan.insert(i, extra)
+                        self.steps = len(plan)
+                        scene = extra
                 if i:
-                    await self.say("travel")
+                    await self.say("bonus" if scene.get("bonus") else "rest" if scene.get("rest") else "travel")
                 if i in visitor_slots and visitors:
                     await self.visitor(visitors.pop())
-                self.now_playing = str(enc.get("name") or enc.get("id") or "")
-                follow_up = await self.encounter(enc)
+                self.now_playing = str(scene.get("name") or scene.get("id") or "")
+                follow_up = await self.scene(scene, surprises.pop(scene.get("id"), None))
                 if follow_up is not None:
                     plan.insert(i + 1, follow_up)
                     self.steps = len(plan)
@@ -301,39 +377,77 @@ class Voyage:
         self.lights = {b: OFF for b in self.stations}
         await self.say("rollcall_done")
 
+    # ── Putting a voyage together ────────────────────────────────────
+    def can_do(self, task: dict) -> bool:
+        """Whether this crew can play a task."""
+        kind = task["kind"]
+        if len(self.stations) < (2 if kind in NEEDS_TWO else 1):
+            return False
+        if kind == "hold" and not any(b in self.hub.can_hold for b in self.stations):
+            return False  # no button here can tell us when it is let go
+        return True
+
+    def fits(self, scene: dict) -> bool:
+        if len(self.stations) < int(scene.get("min_buttons", 1)):
+            return False
+        return bool(scene.get("choose")) or any(self.can_do(t) for t in scene.get("tasks") or [])
+
     def plan(self) -> list[dict]:
-        n = len(self.stations)
-
-        def fits(e: dict) -> bool:
-            if e["kind"] == "hold" and not any(b in self.hub.can_hold for b in self.stations):
-                return False  # no button here can tell us when it is let go
-            return n >= max(int(e.get("min_buttons", 1)), 2 if e["kind"] in NEEDS_TWO else 1)
-
-        pool = [e for e in self.content.encounters
-                if fits(e) and not e.get("finale") and not e.get("only_after_choice")]
+        pool = [s for s in self.content.scenes if VoyageContent.ordinary(s) and self.fits(s)]
         self.rng.shuffle(pool)
         chosen: list[dict] = []
         have_choice = False
-        for e in pool:
+        for s in pool:
             if len(chosen) >= LENGTHS[self.length]:
                 break
-            if e["kind"] == "choose":
+            if s.get("choose"):
                 if have_choice:
                     continue
                 have_choice = True
-            chosen.append(e)
-        # Don't run the same kind of game twice in a row when a swap avoids it.
-        for i in range(1, len(chosen)):
-            if chosen[i]["kind"] == chosen[i - 1]["kind"]:
-                for j in range(i + 1, len(chosen)):
-                    if chosen[j]["kind"] != chosen[i - 1]["kind"]:
-                        chosen[i], chosen[j] = chosen[j], chosen[i]
-                        break
-        finales = [e for e in self.content.encounters if e.get("finale") and fits(e)]
+            chosen.append(s)
+        if chosen and chosen[0].get("choose") and len(chosen) > 1:   # a fork is better once the story is moving
+            chosen[0], chosen[1] = chosen[1], chosen[0]
+        finales = [s for s in self.content.scenes if s.get("finale") and self.fits(s)]
         if finales:
             chosen.append(self.rng.choice(finales))
         return chosen
 
+    def surprise_scenes(self, plan: list[dict]) -> dict:
+        """Which scenes get interrupted, and by what: one surprise, two on a long voyage."""
+        able = [s for s in self.content.surprises if self.can_do(s)]
+        hosts = [s for s in plan[1:] if not s.get("choose") and not s.get("finale")]
+        count = min(len(able), len(hosts), 2 if self.length == "long" else 1)
+        return {h.get("id"): s for h, s in zip(self.rng.sample(hosts, count), self.rng.sample(able, count))}
+
+    def detour(self) -> dict | None:
+        """Half way: a crew that has needed no help earns a bonus scene, one that has struggled gets a rest."""
+        flag = "bonus" if self.wobbles == 0 else "rest" if self.wobbles >= 2 else None
+        options = [s for s in self.content.scenes if flag and s.get(flag) and self.fits(s)]
+        return self.rng.choice(options) if options else None
+
+    def draw_tasks(self, scene: dict) -> list[dict]:
+        """This run's tasks for a scene: more of them later in the voyage, in a random order."""
+        pool = [t for t in scene["tasks"] if self.can_do(t)]
+        if scene.get("finale"):
+            want = 3
+        elif scene.get("rest") or len(scene["tasks"]) == 1:
+            want = 1
+        else:
+            want = 1 + int(self.level * 2 + 0.5)          # 1 early, 2 in the middle, 3 near the end
+        want = max(1, min(want, len(pool), int(scene.get("max_tasks", 3))))
+        # Prefer kinds we have not just played, then fill up at random.
+        self.rng.shuffle(pool)
+        pool.sort(key=lambda t: t["kind"] == self._last_kind)
+        picked: list[dict] = []
+        for t in pool:
+            if len(picked) < want and t["kind"] not in [p["kind"] for p in picked]:
+                picked.append(t)
+        for t in pool:
+            if len(picked) < want and t not in picked:
+                picked.append(t)
+        return picked
+
+    # ── Scenes ───────────────────────────────────────────────────────
     async def visitor(self, visitor: dict) -> None:
         self.now_playing = str(visitor.get("name") or "A visitor")
         await self.fx(self.content.sfx.get("visitor"), lead=0.8)
@@ -346,19 +460,49 @@ class Voyage:
         if button is not None:
             await self.station_sound(button, wait=True)
 
-    async def encounter(self, enc: dict) -> dict | None:
-        await self.fx(enc.get("sfx"), lead=1.5)
-        await self.play(enc.get("intro"))
+    async def scene(self, scene: dict, surprise: dict | None = None) -> dict | None:
+        await self.fx(scene.get("sfx"), lead=1.5)
+        await self.play(scene.get("intro"))
         before = self.wobbles
-        follow_up = await getattr(self, "play_" + enc["kind"])(enc)
+        if scene.get("choose"):
+            self.history.append((str(scene.get("id")), ["choose"]))
+            return await self.choose(scene)
+        tasks = self.draw_tasks(scene)
+        self.history.append((str(scene.get("id")), [t["kind"] for t in tasks]))
+        for n, task in enumerate(tasks):
+            if n:
+                if surprise is not None:
+                    await self.surprise(surprise)
+                    surprise = None
+                elif self.rng.random() < 0.6:
+                    await self.say("next")
+            await self.task(task)
+            if n < len(tasks) - 1:
+                await self.fx(self.content.sfx.get("step"), lead=0.5)
         self.light_all(OFF)
         if self.wobbles == before:
             self.stars += 1
         await self.fx(self.content.sfx.get("win"), lead=0.6)
-        await self.play(enc.get("win"))
+        await self.play(scene.get("win"))
         if self.wobbles == before and self.rng.random() < 0.5:
             await self.say("praise")
-        return follow_up
+        return None
+
+    async def task(self, task: dict) -> None:
+        self._last_kind = task["kind"]
+        await self.play(task.get("say"))
+        await getattr(self, "play_" + task["kind"])(task)
+        self.light_all(OFF)
+
+    async def surprise(self, surprise: dict) -> None:
+        """Something friendly turns up in the middle of a scene and has to be dealt with first."""
+        was = self.now_playing
+        self.now_playing = str(surprise.get("name") or "A surprise")
+        self.history.append((str(surprise.get("id")), [surprise["kind"]]))
+        await self.fx(surprise.get("sfx") or self.content.sfx.get("visitor"), lead=0.8)
+        await self.task(surprise)
+        await self.play(surprise.get("win"))
+        self.now_playing = was
 
     async def ending(self) -> None:
         self.now_playing = "Journey's end"
@@ -376,9 +520,15 @@ class Voyage:
         await self.say("ending_great" if self.wobbles == 0 else "ending_good" if self.wobbles <= 2 else "ending_wobbly")
         self.light_all(OFF)
 
-    # ── The games ────────────────────────────────────────────────────
+    # ── The tasks ────────────────────────────────────────────────────
     def other_station(self, last: int | None) -> int:
         return self.rng.choice([b for b in self.stations if b != last] or self.stations)
+
+    def one_station(self, task: dict, among: list[int] | None = None) -> int:
+        """The button for a one-button task: the station the task names if it is in the crew, else any."""
+        among = self.stations if among is None else among
+        named = task.get("station")
+        return int(named) if named in among else self.rng.choice(among)
 
     async def await_station(self, button: int, timeout: float) -> bool:
         """Wait for `button`, with one nudge. False if the narrator had to step in."""
@@ -393,10 +543,10 @@ class Voyage:
         await self.helped()
         return False
 
-    async def play_follow(self, enc: dict) -> None:
+    async def play_follow(self, task: dict) -> None:
         """The narrator calls a station, its button blinks, press it."""
         last = None
-        for _ in range(int(enc.get("steps", 4))):
+        for _ in range(self.amount(task, "steps", 2, 4)):
             last = button = self.other_station(last)
             self.flush()
             self.light(button, BLINK)
@@ -406,10 +556,10 @@ class Voyage:
             if ok:
                 await self.station_sound(button, wait=True)
 
-    async def play_pump(self, enc: dict) -> None:
+    async def play_pump(self, task: dict) -> None:
         """One button blinks fast: hammer it."""
-        button = self.other_station(None)
-        need = int(enc.get("presses", 8))
+        button = self.one_station(task)
+        need = self.amount(task, "presses", 6, 10)
         self.flush()
         self.light(button, FAST)
         await self.say("go", wait=False)
@@ -423,36 +573,35 @@ class Voyage:
                 return
             count += 1
             if count % 3 == 1:
-                await self.play(enc.get("loop") or (self.content.stations.get(button) or {}).get("sfx"), wait=False,
-                                channel="sfx")
+                await self.hit(task, button)
 
-    async def play_chase(self, enc: dict) -> None:
+    async def play_chase(self, task: dict) -> None:
         """The light hops from button to button: catch it."""
-        need, caught, last = int(enc.get("catches", 3)), 0, None
+        need, caught, last = self.amount(task, "catches", 2, 4), 0, None
+        window = 4.0 - self.level        # the light moves on a little sooner late in the voyage
         loop = asyncio.get_running_loop()
-        for _ in range(int(enc.get("hops", 9))):
+        for _ in range(int(task.get("hops", need * 3))):
             if caught >= need:
                 return
             last = button = self.other_station(last)
             self.flush()
             self.light(button, ON)
             start = loop.time()
-            hit = await self.press(4.0 * self.pace, among=[button])
+            got = await self.press(window * self.pace, among=[button])
             self.light(button, OFF)
-            if hit is not None:
+            if got is not None:
                 caught += 1
                 self.reacted(loop.time() - start)
-                await self.play(enc.get("loop") or (self.content.stations.get(button) or {}).get("sfx"), wait=True,
-                                channel="sfx", wait_cap=1.0)
+                await self.hit(task, button, wait=True)
             else:
                 await self.sleep(0.4)
         if caught < need:
             await self.helped()
 
-    async def play_echo(self, enc: dict) -> None:
+    async def play_echo(self, task: dict) -> None:
         """Watch the lights, then press them in the same order."""
-        length = 3 if len(self.stations) >= 3 and self.pace < 1.0 else 2
-        length = int(enc.get("length", length))
+        length = 3 if len(self.stations) >= 3 and self.pace < 1.0 and self.level >= 0.5 else 2
+        length = int(task.get("length", length))
         seq, last = [], None
         for _ in range(length):
             last = self.other_station(last) if len(self.stations) > 1 else self.stations[0]
@@ -475,7 +624,7 @@ class Voyage:
                 return
         await self.helped()
 
-    async def play_freeze(self, enc: dict) -> None:
+    async def play_freeze(self, task: dict) -> None:
         """Hands off until the lights come on."""
         self.light_all(OFF)
         for _ in range(3):
@@ -489,7 +638,7 @@ class Voyage:
         if await self.press(15 * self.pace) is None:
             await self.helped()
 
-    async def play_together(self, enc: dict) -> None:
+    async def play_together(self, task: dict) -> None:
         """Two buttons blink: press both at about the same time."""
         a, b = self.rng.sample(self.stations, 2)
         self.flush()
@@ -503,16 +652,17 @@ class Voyage:
             if first is None:
                 break
             if await self.press(4, among=[b if first == a else a]) is not None:
+                await self.hit(task, first)
                 return
         await self.helped()
 
-    async def play_hold(self, enc: dict) -> None:
+    async def play_hold(self, task: dict) -> None:
         """One button blinks: press it and keep it down until the narrator says to let go."""
         able = [b for b in self.stations if b in self.hub.can_hold]
         if not able:
             return
-        button = self.rng.choice(able)
-        need = float(enc.get("seconds", 4))
+        button = self.one_station(task, able)
+        need = float(self.amount(task, "seconds", 3, 5))
         loop = asyncio.get_running_loop()
         self.holding = button
         try:
@@ -523,7 +673,7 @@ class Voyage:
                     return
                 self.light(button, ON)
                 if self.layers:
-                    await self.play(enc.get("loop"), wait=False, channel="hold", loop=True)
+                    await self.play(task.get("loop") or self.content.sfx.get("hold"), wait=False, channel="hold", loop=True)
                 end = loop.time() + need * self.speed
                 while loop.time() < end and button in self.hub.down:
                     await asyncio.sleep(0.02 * min(1.0, self.speed * 20))
@@ -539,11 +689,39 @@ class Voyage:
         finally:
             self.holding = None
 
-    async def play_choose(self, enc: dict) -> dict | None:
+    async def play_all(self, task: dict) -> None:
+        """Every button blinks: each one has to be pressed once."""
+        left = list(self.stations)
+        self.flush()
+        self.light_all(BLINK)
+        nudged = False
+        while left:
+            button = await self.press(12 * self.pace, among=left)
+            if button is None:
+                if nudged:
+                    await self.helped()
+                    return
+                nudged = True
+                await self.say("nudge", wait=False)
+                continue
+            left.remove(button)
+            self.light(button, ON)
+            await self.station_sound(button)
+        await self.sleep(0.8)
+
+    async def play_any(self, task: dict) -> None:
+        """Every button blinks: press any one. As easy as it gets."""
+        self.flush()
+        self.light_all(BLINK)
+        for _ in range(self.amount(task, "presses", 1, 1)):
+            button = await self.press(15 * self.pace)
+            if button is None:
+                return                      # nobody has to: no help, no wobble
+            await self.hit(task, button, wait=True)
+
+    async def choose(self, scene: dict) -> dict | None:
         """Two ways to go, one button each. The crew's pick decides what comes next."""
-        options = list(enc.get("options") or [])[:2]
-        if len(options) < 2:
-            return None
+        options = list(scene.get("choose") or [])[:2]
         buttons = self.rng.sample(self.stations, 2) if len(self.stations) >= 2 else [self.stations[0]] * 2
         for button, option in zip(buttons, options):
             self.light(button, ON)
@@ -557,8 +735,10 @@ class Voyage:
             option = self.rng.choice(options)
         else:
             option = options[buttons.index(pressed)]
+        self.light_all(OFF)
         await self.play(option.get("picked"))
-        return self.content.encounter(str(option.get("next") or ""))
+        nxt = self.content.scene(str(option.get("next") or ""))
+        return nxt if nxt is not None and self.fits(nxt) else None
 
     def status(self) -> dict:
         return {

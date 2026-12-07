@@ -40,6 +40,8 @@ def create_app(hub: Hub) -> web.Application:
         web.post("/api/voyage/stop", stop_voyage),
         web.post("/api/buttons/{id}/light", set_light),
         web.get("/live.wav", live_stream),
+        web.get("/live.ws", live_socket),
+        web.get("/speaker", speaker_page),
         web.get("/clips/_silence.wav", silence),
         web.get("/clips/{path:.+}", clip),
     ])
@@ -214,6 +216,67 @@ async def live_stream(request: web.Request) -> web.StreamResponse:
         mixer.listener = None
     log.info("live stream closed after %.0f s: %s", loop.time() - start, why)
     return resp
+
+
+async def speaker_page(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(STATIC_DIR / "speaker.html")
+
+
+async def live_socket(request: web.Request) -> web.WebSocketResponse:
+    """The live mix for a browser (the /speaker page): 16-bit stereo in small pieces, as it is made.
+
+    A phone or tablet on this page is the speaker, about a tenth of a second behind. While it
+    listens it has the mix to itself; when it leaves, the usual speaker takes over again.
+    """
+    import asyncio
+
+    import numpy as np
+
+    hub = request.app[HUB_KEY]
+    mixer = getattr(hub.player, "mixer", None)
+    if mixer is None:
+        raise web.HTTPNotFound()
+    from .mixer import RATE
+
+    ws = web.WebSocketResponse(heartbeat=10)
+    await ws.prepare(request)
+    loop = asyncio.get_running_loop()
+    mine = mixer.listener = object()
+    log.info("browser speaker connected from %s", request.remote)
+    await ws.send_json({"rate": RATE, "channels": 2})
+
+    async def watch() -> None:      # nothing is expected from the browser; this notices it leaving
+        async for _ in ws:
+            pass
+
+    watcher = asyncio.create_task(watch())
+    start, sent = loop.time(), 0
+    mixer.stream_started = time.monotonic()
+    why = "replaced by a new stream"
+    try:
+        while mixer.listener is mine and not ws.closed and not watcher.done():
+            due = int((loop.time() - start) * RATE) - sent
+            if due > RATE // 3:      # held up: skip the backlog instead of falling behind for good
+                mixer.skipped += due - RATE // 50
+                log.warning("browser speaker: skipped %.2f s of audio to stay in step", (due - RATE // 50) / RATE)
+                sent += due - RATE // 50
+                due = RATE // 50
+            if due >= RATE // 50:
+                # The mix is full scale: a Cast speaker applies the volume itself, here we do.
+                pcm = np.frombuffer(mixer.render_base(due), dtype="<i2")
+                gain = (hub.effective_volume / 100) ** 2
+                await ws.send_bytes((pcm * gain).astype("<i2").tobytes())
+                sent += due
+            await asyncio.sleep(0.005)
+    except (ConnectionError, asyncio.CancelledError, RuntimeError):
+        why = "the browser left"
+    if ws.closed or watcher.done():
+        why = "the browser left"
+    watcher.cancel()
+    if mixer.listener is mine:
+        mixer.listener = None
+    log.info("browser speaker closed after %.0f s: %s", loop.time() - start, why)
+    return ws
 
 
 def _silence_wav(seconds: float = 0.25, rate: int = 16000) -> bytes:

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playset speaker</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { background: #0f1222; color: #e8eaf6; font: 18px/1.4 system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+         padding: 24px; box-sizing: border-box; text-align: center; }
+  button { font: inherit; font-size: 24px; font-weight: 600; padding: 22px 40px; border: 0; border-radius: 16px;
+           background: #5b6cff; color: #fff; touch-action: manipulation; }
+  button.on { background: #2a2f4a; }
+  #status { font-size: 20px; min-height: 1.4em; }
+  #detail { color: #9aa0c0; font-size: 15px; max-width: 30em; }
+</style>
+</head>
+<body>
+<h1 style="margin:0;font-size:26px">Playset speaker</h1>
+<button id="go">Play sound here</button>
+<div id="status">Off</div>
+<div id="detail">This device becomes the playset's speaker. Connect it to your speaker first, then keep this page open with the screen on.</div>
+<script>
+const TARGET = 0.08, MAX_AHEAD = 0.30;   // seconds of sound kept ready; more than MAX_AHEAD is skipped
+let ctx = null, ws = null, on = false, next = 0, rate = 48000, skipped = 0, gaps = 0, retry = null;
+const go = document.getElementById("go"), statusEl = document.getElementById("status"), detail = document.getElementById("detail");
+
+function show(text) { statusEl.textContent = text; }
+
+function chunk(data) {
+  const pcm = new Int16Array(data), frames = pcm.length / 2;
+  const now = ctx.currentTime;
+  if (next < now + 0.01) { if (next) gaps++; next = now + TARGET; }      // ran dry: start a little ahead
+  if (next > now + MAX_AHEAD) { skipped++; return; }                     // too far behind: drop to catch up
+  const buf = ctx.createBuffer(2, frames, rate), l = buf.getChannelData(0), r = buf.getChannelData(1);
+  for (let i = 0; i < frames; i++) { l[i] = pcm[2 * i] / 32768; r[i] = pcm[2 * i + 1] / 32768; }
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.connect(ctx.destination); src.start(next);
+  next += frames / rate;
+}
+
+function connect() {
+  if (!on) return;
+  show("Connecting…");
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/live.ws");
+  ws.binaryType = "arraybuffer";
+  ws.onmessage = (e) => {
+    if (typeof e.data === "string") { rate = JSON.parse(e.data).rate || rate; show("Playing"); return; }
+    chunk(e.data);
+  };
+  ws.onclose = () => { ws = null; if (on) { show("Lost the connection, trying again…"); retry = setTimeout(connect, 1000); } };
+}
+
+go.onclick = async () => {
+  on = !on;
+  go.textContent = on ? "Stop" : "Play sound here";
+  go.classList.toggle("on", on);
+  if (on) {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive", sampleRate: 48000 });
+    await ctx.resume();
+    next = 0;
+    connect();
+    if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
+  } else {
+    clearTimeout(retry);
+    if (ws) ws.close();
+    show("Off");
+  }
+};
+
+setInterval(() => {
+  if (on && ctx && ws && ws.readyState === 1)
+    detail.textContent = "Ready ahead: " + Math.max(0, Math.round((next - ctx.currentTime) * 1000)) + " ms · gaps " + gaps + " · skipped " + skipped;
+}, 500);
+</script>
+</body>
+</html>

@@ -152,7 +152,11 @@ class Mixer:
     def active(self, channel: str | None = None) -> bool:
         return any(channel is None or v.channel == channel for v in self.voices)
 
-    def render(self, frames: int) -> bytes:
+    def render_base(self, frames: int) -> bytes:
+        """The next `frames` of the mix as plain 16-bit stereo at RATE, whatever the stream's settings."""
+        return self.render(frames, base=True)
+
+    def render(self, frames: int, base: bool = False) -> bytes:
         """The next `frames` (at RATE) of the mix, as 16-bit stereo at the stream's rate."""
         now = time.monotonic()
         if now - self.last_render > 1.0:
@@ -199,6 +203,8 @@ class Mixer:
             mono = (mix[::3, 0] * 32767).astype("<i2")
             self.tap.write(struct.pack("<dI", time.time(), len(mono)) + mono.tobytes())
             self.tap.flush()
+        if base:
+            return (mix * 32767).astype("<i2").tobytes()
         if self.upsample > 1:
             mix = np.repeat(mix, self.upsample, axis=0)
         if self.bits == 16:

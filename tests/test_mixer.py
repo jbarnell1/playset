@@ -100,3 +100,27 @@ def test_sounds_that_waited_too_long_for_the_speaker_are_dropped():
         v.born -= 10                        # both have been waiting ten seconds
     m.play(tone(0.1, RATE), "fresh")
     assert abs(out(m, 100)[50, 0] - 0.4) < 0.01   # the loop and the fresh sound, not the old one
+
+
+async def test_browser_speaker(aiohttp_client, make_hub):
+    """A browser on /speaker gets the mix in pieces, at the app's volume, and frees the mix when it leaves."""
+    hub = make_hub()
+    hub.player = RecordingPlayer()
+    hub.player.mixer = Mixer()
+    hub.state.volume = 50
+    client = await aiohttp_client(create_app(hub))
+    assert (await client.get("/speaker")).status == 200
+    ws = await client.ws_connect("/live.ws")
+    assert (await ws.receive_json())["rate"] == RATE
+    hub.player.mixer.play(np.full((RATE, 2), 0.5, dtype=np.float32))
+    peak = 0
+    for _ in range(5):
+        peak = max(peak, int(np.abs(np.frombuffer(await ws.receive_bytes(), dtype="<i2")).max()))
+    assert 3500 < peak < 4500          # 0.5 of full scale, at a quarter (50% volume, squared)
+    assert hub.player.mixer.listener is not None
+    await ws.close()
+    for _ in range(50):
+        if hub.player.mixer.listener is None:
+            break
+        await asyncio.sleep(0.02)
+    assert hub.player.mixer.listener is None

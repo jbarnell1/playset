@@ -21,6 +21,7 @@
 <button id="go">Play sound here</button>
 <div id="status">Off</div>
 <div id="detail">This device becomes the playset's speaker. Connect it to your speaker first, then keep this page open with the screen on.</div>
+<a href="/" style="color:#9aa0c0;font-size:15px">Back to Playset</a>
 <script>
 const TARGET = 0.08, MAX_AHEAD = 0.30;   // seconds of sound kept ready; more than MAX_AHEAD is skipped
 let ctx = null, ws = null, on = false, next = 0, rate = 48000, skipped = 0, gaps = 0, retry = null;

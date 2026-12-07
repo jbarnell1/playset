@@ -112,7 +112,10 @@ class HubLink:
         return str(resolver.ip_addresses_by_version(IPVersion.V4Only)[0])
 
     def send_light(self, button: int, light: int, ms: int = 0, awake_s: int = 0) -> bool:
-        msg = {"t": "light", "b": int(button), "light": int(light), "ms": int(ms), "awake": int(awake_s)}
+        # "light" goes first on purpose. Hub firmware up to 0.4 looks for the first "light" in the
+        # line, and with "t":"light" in front it found that one and read the button number as the
+        # light: button 1 was always on, the hub's button always blinking fast.
+        msg = {"light": int(light), "b": int(button), "ms": int(ms), "awake": int(awake_s), "t": "light"}
         if int(button) == 0:                # every button: what each was told before no longer holds
             self._wanted = {b: {**msg, "b": b} for b in self._wanted}
             self._resends = {}

@@ -86,3 +86,14 @@ def test_a_command_for_every_button_replaces_what_each_was_told_before():
     link.send_light(1, 1, 0, 120)           # button 1: on
     link.send_light(0, 0, 0, 120)           # everybody: off
     assert link._wanted[1] == {"t": "light", "b": 1, "light": 0, "ms": 0, "awake": 120}
+
+
+def test_light_comes_first_in_the_line():
+    """Hub firmware 0.4 reads the first "light" it finds, so the value must come before "t":"light"."""
+    import json
+
+    link = HubLink("127.0.0.1", 1, lambda event: None)
+    link.send_light(6, 0, 0, 120)
+    line = json.dumps(link._wanted[6])
+    assert line.index('"light"') < line.index('"b"') < line.index('"t"')
+    assert line.startswith('{"light": 0')

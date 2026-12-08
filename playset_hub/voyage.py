@@ -276,7 +276,7 @@ class Voyage:
         known = [int(b["id"]) for b in self.hub.config.buttons]
         if self.crew_set and button in known and button not in self.stations and button not in self.late:
             self.late.append(button)
-            self.hub.set_light(button, ON, 600, AWAKE_S)   # a wink: we saw you
+            self.hub.set_light(button, FAST, 1500, AWAKE_S)   # the same flutter as at roll call: you are in
 
     def welcome(self) -> None:
         if not self.late:
@@ -391,8 +391,9 @@ class Voyage:
                 break
             joined.append(button)
             self.stations = sorted(joined)
-            self.light(button, ON)
+            self.light(button, FAST)                 # a quick flutter: "you are in the game"...
             await self.station_sound(button, wait=True)
+            self.light(button, ON)                   # ...then solid until the voyage starts
         if hub_button in known and hub_button not in joined:
             joined.append(hub_button)  # it is mains powered and always there
         self.stations = sorted(joined)

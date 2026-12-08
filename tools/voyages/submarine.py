@@ -81,6 +81,13 @@ THEME = {
             "S: Everybody is here! I counted with my flippers!",
             "N: Thank you, crew. Every station is ready to dive.",
         ],
+        # Said after roll call, by how many buttons joined, so everyone can check the count.
+        "crew_1": ["N: I count one diver aboard."],
+        "crew_2": ["N: I count two divers aboard."],
+        "crew_3": ["N: I count three divers aboard."],
+        "crew_4": ["N: I count four divers aboard."],
+        "crew_5": ["N: I count five divers aboard."],
+        "crew_6": ["N: I count six divers aboard."],
         "launch": [
             "N: Hatch closed. Three. Two. One. Dive! | S: Down we go!",
             "N: Hold on, crew. We are going down, down, under the waves, into the deep blue sea.",

@@ -399,6 +399,7 @@ class Voyage:
         self.hub.set_light(0, OFF, 0, AWAKE_S)
         self.lights = {b: OFF for b in self.stations}
         self.crew_set = True
+        await self.say(f"crew_{len(self.stations)}")   # "I count three crew members": a missing button shows here
         await self.say("rollcall_done")
 
     # ── Putting a voyage together ────────────────────────────────────

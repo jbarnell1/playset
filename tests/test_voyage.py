@@ -30,7 +30,7 @@ def add_voyage(themes_dir, theme="spaceship", kinds=KINDS + ("choose",)):
         "say": {k: clip("say-" + k) for k in (
             "rollcall", "rollcall_done", "launch", "travel", "praise", "nudge", "help", "oops", "go", "watch",
             "your_turn", "again", "hello", "treasure", "ending_great", "ending_good", "ending_wobbly", "cancel",
-            "hold_on", "let_go")},
+            "hold_on", "let_go", "crew_1", "crew_2", "crew_3")},
         "encounters": encounters,
         "visitors": [{"id": "cow", "name": "Space cow", "clip": clip("visitor-cow")[0]}],
         "treasures": [{"id": t, "name": t, "icon": "⭐", "clip": clip("treasure-" + t)[0]} for t in ("a", "b")],
@@ -98,6 +98,9 @@ async def test_full_voyage_runs_to_the_end(make_hub, themes_dir, tmp_path):
     assert hub.mode.id == "free-play"
     played = [p[0].stem for p in hub.player.played]
     assert "say-rollcall" in played and "say-launch" in played and "finale-intro" in played
+    # The crew is counted out loud after roll call, so a button that did not join is noticed.
+    assert played.index("say-rollcall") < played.index("say-crew_3") < played.index("say-rollcall_done")
+    assert "say-crew_2" not in played
     assert any(p.startswith("say-ending_") for p in played)
     assert hub.last_voyage["treasure"]["id"] in ("a", "b")
     assert hub.voyage_log.found("spaceship") == [hub.last_voyage["treasure"]["id"]]

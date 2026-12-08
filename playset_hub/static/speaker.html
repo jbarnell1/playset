@@ -20,11 +20,40 @@
 <h1 style="margin:0;font-size:26px">Playset speaker</h1>
 <button id="go">Play sound here</button>
 <div id="status">Off</div>
-<div id="detail">This device becomes the playset's speaker. Connect it to your speaker first, then keep this page open with the screen on.</div>
+<div id="quiet" style="display:none;background:#4a3a12;color:#ffd98a;padding:10px 16px;border-radius:10px">Quiet hours are on, so the playset is silent. Change them in Playset → Settings.</div>
+<div id="detail">This device becomes the playset's speaker. Connect it to your speaker first. Sound should keep going with the screen off or another app in front.</div>
 <a href="/" style="color:#9aa0c0;font-size:15px">Back to Playset</a>
 <script>
 const TARGET = 0.08, MAX_AHEAD = 0.30;   // seconds of sound kept ready; more than MAX_AHEAD is skipped
-let ctx = null, ws = null, on = false, next = 0, rate = 48000, skipped = 0, gaps = 0, retry = null;
+let ctx = null, ws = null, on = false, next = 0, rate = 48000, skipped = 0, gaps = 0, retry = null, out = null, el = null;
+// Sound goes through a media player element where possible: phones keep that playing with the
+// screen off or the page in the background. Add ?direct=1 to the address to switch this off.
+const DIRECT = new URLSearchParams(location.search).has("direct");
+
+async function output() {
+  if (out) return;
+  out = ctx.destination;
+  if (DIRECT || !ctx.createMediaStreamDestination) return;
+  try {
+    const dest = ctx.createMediaStreamDestination();
+    el = new Audio();
+    el.srcObject = dest.stream;
+    await el.play();
+    out = dest;
+    if (navigator.mediaSession) {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: "Playset speaker", artist: "Playset" });
+      navigator.mediaSession.playbackState = "playing";
+    }
+  } catch (e) { el = null; out = ctx.destination; }
+}
+
+async function quietCheck() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    document.getElementById("quiet").style.display = s.quiet_now ? "block" : "none";
+  } catch (e) {}
+}
+quietCheck(); setInterval(quietCheck, 15000);
 const go = document.getElementById("go"), statusEl = document.getElementById("status"), detail = document.getElementById("detail");
 
 function show(text) { statusEl.textContent = text; }
@@ -37,7 +66,7 @@ function chunk(data) {
   const buf = ctx.createBuffer(2, frames, rate), l = buf.getChannelData(0), r = buf.getChannelData(1);
   for (let i = 0; i < frames; i++) { l[i] = pcm[2 * i] / 32768; r[i] = pcm[2 * i + 1] / 32768; }
   const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination); src.start(next);
+  src.buffer = buf; src.connect(out); src.start(next);
   next += frames / rate;
 }
 
@@ -60,19 +89,22 @@ go.onclick = async () => {
   if (on) {
     ctx = ctx || new (window.AudioContext || window.webkitAudioContext)({ latencyHint: "interactive", sampleRate: 48000 });
     await ctx.resume();
+    await output();
+    if (el) el.play().catch(() => {});
     next = 0;
     connect();
     if (navigator.wakeLock) navigator.wakeLock.request("screen").catch(() => {});
   } else {
     clearTimeout(retry);
     if (ws) ws.close();
+    if (el) el.pause();
     show("Off");
   }
 };
 
 setInterval(() => {
   if (on && ctx && ws && ws.readyState === 1)
-    detail.textContent = "Ready ahead: " + Math.max(0, Math.round((next - ctx.currentTime) * 1000)) + " ms · gaps " + gaps + " · skipped " + skipped;
+    detail.textContent = (el ? "Background play on · " : "") + "Ready ahead: " + Math.max(0, Math.round((next - ctx.currentTime) * 1000)) + " ms · gaps " + gaps + " · skipped " + skipped;
 }, 500);
 </script>
 </body>

@@ -90,6 +90,13 @@ THEME = {
             "S: Crew counted! Everybody is here! Crackers for all!",
             "N: Thank you, shipmates. Every pirate is ready.",
         ],
+        # Said after roll call, by how many buttons joined, so everyone can check the count.
+        "crew_1": ["N: I count one pirate aboard."],
+        "crew_2": ["N: I count two pirates aboard."],
+        "crew_3": ["N: I count three pirates aboard."],
+        "crew_4": ["N: I count four pirates aboard."],
+        "crew_5": ["N: I count five pirates aboard."],
+        "crew_6": ["N: I count six pirates aboard."],
         "launch": [
             "N: Pull up the anchor. Let the sails fly. Off we go! | S: Bye bye, beach!",
             "N: Hold on to your hats, crew. The wind is in our sails, and the wide blue sea is waiting.",

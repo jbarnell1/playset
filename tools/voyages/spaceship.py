@@ -85,6 +85,13 @@ THEME = {
             "S: Crew counted! Everybody is here!",
             "N: Thank you, crew. Every station is ready.",
         ],
+        # Said after roll call, by how many buttons joined, so everyone can check the count.
+        "crew_1": ["N: I count one crew member aboard."],
+        "crew_2": ["N: I count two crew members aboard."],
+        "crew_3": ["N: I count three crew members aboard."],
+        "crew_4": ["N: I count four crew members aboard."],
+        "crew_5": ["N: I count five crew members aboard."],
+        "crew_6": ["N: I count six crew members aboard."],
         "launch": [
             "N: Engines on. Three. Two. One. Lift off! | S: Here we go!",
             "N: Hold on tight, crew. We are flying up, up, past the clouds, and into the stars.",
